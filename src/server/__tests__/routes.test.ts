@@ -16,6 +16,7 @@ import { POST as joinRoom } from "@/app/api/rooms/[code]/join/route";
 import { POST as startRoom } from "@/app/api/rooms/[code]/start/route";
 import { GET as getRoom } from "@/app/api/rooms/[code]/route";
 import { emptyState } from "../store/types";
+import { loadCatalog } from "../catalog";
 import type { StartGameResponse, RoundResponse, RoomState, ResultsResponse } from "@/lib/api-types";
 
 const current = vi.hoisted(() => ({ state: {} as ReturnType<typeof emptyState> }));
@@ -162,6 +163,32 @@ describe("public route contract", () => {
 });
 
 describe("admin route authentication", () => {
+  it("preserves relationship status and evidence through a general producer edit", async () => {
+    const loggedIn = await login(request("admin/session", "POST", undefined, { password: "editorial-test-password" }));
+    const session = cookie(loggedIn);
+    const id = "chateau-margaux";
+    const update = (fields: Record<string, unknown>) => adminUpdate(
+      request("admin/producers", "POST", session, { id, ...fields }), context({ section: "producers" }),
+    );
+    expect((await update({ action: "relationship", appellationId: "margaux",
+      status: "verified", sourceUrls: ["https://example.com/evidence", "https://example.com/archive"] })).status).toBe(200);
+    const before = loadCatalog(current.state).find(item => item.id === id)!;
+    expect(before.relationships[0]).toMatchObject({
+      status: "verified", verifiedAt: expect.any(String),
+      sourceUrls: ["https://example.com/evidence", "https://example.com/archive"],
+    });
+    expect((await update({ action: "edit", producer: {
+      ...before, name: "Château Margaux Test", officialWebsite: "https://example.com/",
+      verification: { status: "disputed", sourceUrl: "https://example.com/other", note: "Edited" },
+      appellations: [], relationships: [],
+    } })).status).toBe(200);
+    expect(loadCatalog(current.state).find(item => item.id === id)).toMatchObject({
+      name: "Château Margaux Test", officialWebsite: "https://example.com/", appellations: ["margaux"],
+      relationships: before.relationships,
+      verification: { ...before.verification, note: "Edited" },
+    });
+  });
+
   it("requires a signed admin cookie for reads and mutations", async () => {
     const ctx = context({ section: "flags" });
     expect((await admin(request("admin/flags"), ctx)).status).toBe(401);

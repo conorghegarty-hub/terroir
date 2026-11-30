@@ -59,6 +59,19 @@ export type CatalogOverlay =
 
 const appellations = new Map(APPELLATIONS.map(app => [app.id, app]));
 const regions = new Map(REGIONS.map(region => [region.id, region]));
+export const publicAppellationIds = (producer: Pick<Producer, "relationships" | "appellations">): string[] =>
+  producer.relationships?.filter(item => item.status !== "disputed").map(item => item.appellationId) ?? producer.appellations;
+
+export function producerDescription(producer: Pick<Producer, "commune" | "relationships" | "appellations" | "regionsOther">): string {
+  const wines = publicAppellationIds(producer).map(id => appellations.get(id)!.name);
+  const extras = producer.regionsOther.map(id => regions.get(id)!.name);
+  return [
+    `Based in ${producer.commune}.`,
+    wines.length ? `Produces ${wines.join(", ")}.` : "",
+    extras.length ? `Produces other appellation wines in ${extras.join(", ")}.` : "",
+  ].filter(Boolean).join(" ");
+}
+
 const slug = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
   .replace(/œ/g, "oe").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
@@ -73,13 +86,6 @@ function materialize(id: string, fields: ProducerFields): Producer {
       || ![1, 2, 3, 4, 5].includes(fields.estimatedTier)) {
     throw new Error("Invalid producer fields");
   }
-  const wines = apps.map(app => app!.name);
-  const extras = other.map(item => item!.name);
-  const description = [
-    `Based in ${fields.commune}.`,
-    wines.length ? `Produces ${wines.join(", ")}.` : "",
-    extras.length ? `Produces other appellation wines in ${extras.join(", ")}.` : "",
-  ].filter(Boolean).join(" ");
   const relationships = appIds.map(appellationId =>
     fields.relationships?.find(item => item.appellationId === appellationId) ?? {
       appellationId, status: fields.relationships ? "editorial" as const : fields.verification.status,
@@ -88,6 +94,7 @@ function materialize(id: string, fields: ProducerFields): Producer {
     });
   const status = relationships.length && relationships.every(item => item.status === "verified") && !fields.pending
     ? "verified" : relationships.some(item => item.status === "disputed") ? "disputed" : "editorial";
+  const description = producerDescription({ ...fields, relationships, appellations: appIds, regionsOther: otherIds });
   return { ...fields, id, region: region ?? null, description, relationships, appellations: appIds, regionsOther: otherIds,
     country: region ? regions.get(region)?.country ?? "France" : "",
     subregion: apps[0]?.subregion, normalizedName: normalize(fields.name),
@@ -161,10 +168,10 @@ export function loadCatalog(state?: Pick<StoreState, "overlays">): Producer[] {
         catalog.delete(overlay.id);
         break;
       case "edit": {
-        const { verification, relationships } = overlay.changes;
-        const legacyUpdate = verification && verification.status !== current.verification.status && !relationships;
         catalog.set(overlay.id, materialize(overlay.id, { ...current, ...overlay.changes,
-          relationships: legacyUpdate ? undefined : relationships ?? current.relationships,
+          appellations: current.appellations,
+          relationships: current.relationships,
+          verification: { ...current.verification, note: overlay.changes.verification?.note ?? current.verification.note },
         }));
         break;
       }

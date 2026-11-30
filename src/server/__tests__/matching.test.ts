@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { loadCatalog, parseProducers } from "../catalog";
+import { loadCatalog, parseProducers, type Relationship } from "../catalog";
 import { generateChallenge, generateDaily } from "../challenges";
 import { createMatcher, identify, validate } from "../matcher";
-import { atlas } from "../public-api";
-import { getQuestion, isEligible } from "../questions";
+import { atlas, gameResults, reveal } from "../public-api";
+import { eligibleProducers, getQuestion, isEligible } from "../questions";
 import { buildSnapshot, scoreProducer, smoothedShare } from "../rarity";
 import { emptyState } from "../store/types";
 import { suggest } from "../suggestions";
@@ -36,6 +36,31 @@ describe("producer identification", () => {
     expect(identify("zzqx").status).toBe("unrecognised");
   });
 
+  it("accepts a prefix-like typo in an answer; ranked suggestions only once most of the name is typed", () => {
+    expect(createMatcher()("Cheval Blan", "app:saint-emilion")).toMatchObject({
+      outcome: "correct", matchedVia: "fuzzy", producer: { id: "chateau-cheval-blanc" },
+    });
+    const state = emptyState();
+    expect(suggest(state, { mode: "daily" }, "Cheval Blan")).toEqual({ suggestions: ["Château Cheval Blanc"] });
+    expect(suggest(state, { mode: "daily" }, "Cheval").suggestions).toBeUndefined();
+    expect(suggest(state, { mode: "daily" }, "Arm")).toEqual({});
+  });
+
+  it("treats a unique partial name versus a strong fuzzy hit as ambiguous, with exact names and aliases first", () => {
+    const [partial, fuzzy] = parseProducers({ test: [
+      "Domaine Long Unique Family | | Village | E | margaux | 2",
+      "Domaine Unique Famili | | Village | E | margaux | 2",
+    ].join("\n") });
+    expect(createMatcher([fuzzy]).identify("Unique Family").best?.producer.id).toBe(fuzzy.id);
+    expect(createMatcher([partial, fuzzy]).identify("Unique Family")).toMatchObject({
+      status: "ambiguous", margin: 0,
+    });
+    expect(createMatcher([partial, { ...fuzzy, aliases: ["Unique Family"] }]).identify("Unique Family").best)
+      .toMatchObject({ via: "alias", producer: { id: fuzzy.id } });
+    expect(createMatcher([partial, { ...fuzzy, name: "Domaine Unique Family" }]).identify("Unique Family").best)
+      .toMatchObject({ via: "exact", producer: { id: fuzzy.id } });
+  });
+
   it("derives international geography and keeps daily questions French", () => {
     const state = emptyState();
     expect(identify("Gaja").best?.producer.country).toBe("Italy");
@@ -60,6 +85,34 @@ describe("producer identification", () => {
     expect(isEligible(pending, getQuestion("app:margaux"))).toBe(false);
     expect(atlas(state, new URLSearchParams({ q: pending.name })).total).toBe(0);
     expect(matcher.validate("chateau-margaux", "app:margaux")).toBe(false);
+  });
+
+  it("hides disputed links in the atlas, reveal, description and finished results", () => {
+    const state = emptyState();
+    const catalog = loadCatalog();
+    const producer = catalog.find(item => item.id === "chateau-margaux")!;
+    const relationship: Relationship = { appellationId: "margaux", status: "disputed", sourceUrls: [], verifiedAt: null };
+    state.overlays.push({ kind: "relationship", id: producer.id, relationship });
+    const updated = loadCatalog(state).find(item => item.id === producer.id)!;
+    expect(updated.relationships).toContainEqual(relationship);
+    expect(updated.description).toBe(`Based in ${producer.commune}.`);
+    expect(reveal(updated).appellationNames).toEqual([]);
+    expect(atlas(state, new URLSearchParams({ q: producer.name })).producers)
+      .toContainEqual(expect.objectContaining({ id: producer.id, appellationIds: [], appellationNames: [] }));
+    expect(atlas(state, new URLSearchParams({ appellation: "margaux", q: producer.name })).total).toBe(0);
+
+    const report = gameResults(state, {
+      id: "test", playerId: "test", mode: "practice", challengeId: "test", scoredDaily: false,
+      timeLimitSec: 25, createdAt: 0, finishedAt: 100,
+      questions: ["region:bordeaux", "app:margaux"],
+      rounds: [
+        { points: 10, result: { outcome: "correct", producer, points: 10 } },
+        { points: 0, result: { outcome: "timeout", points: 0 } },
+      ],
+    }, "https://terroir.example");
+    expect(report.rounds[0].producer).toMatchObject({ appellationNames: [], description: updated.description });
+    expect(report.review[1].producers.map(item => item.name)).not.toContain(producer.name);
+    expect(report.review[1].total).toBe(eligibleProducers(getQuestion("app:margaux"), catalog).length - 1);
   });
 
   it("reports both source lines when a normalized name and commune collide", () => {
@@ -105,6 +158,11 @@ describe("suggestion rules", () => {
     expect(suggest(state, { mode }, "Arman")).toEqual({});
     expect(suggest(state, { mode }, "Armand Rouseau")).toEqual({ suggestions: ["Domaine Armand Rousseau"] });
     expect(suggest(state, { mode }, "Lafon")).toEqual({ hint: "Keep typing, several producers match." });
+    // Names typed left-to-right: suggest once most of the name is there, never for short openings.
+    // Expert keeps a stricter confidence bar (0.88), so a partly typed name needs to be closer.
+    expect(suggest(state, { mode }, "Chateau Margau")).toEqual(mode === "expert" ? {} : { suggestions: ["Château Margaux"] });
+    expect(suggest(state, { mode }, "Armand Rousse")).toEqual(mode === "expert" ? {} : { suggestions: ["Domaine Armand Rousseau"] });
+    expect(suggest(state, { mode }, "Chat")).toEqual({});
   });
 
   it("allows up to five learning mode suggestions and rejects two-letter searches", () => {

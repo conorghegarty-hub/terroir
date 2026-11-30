@@ -135,7 +135,7 @@ export function createMatcher(catalog = loadCatalog()) {
     }
   }
 
-  function identify(input: string) {
+  function identify(input: string, allowFuzzyKey?: (inputKey: string, candidateKey: string) => boolean) {
     const normalized = normalize(input);
     const scores = new Map<string, Scored>();
     const record = (candidate: Scored) => {
@@ -171,8 +171,10 @@ export function createMatcher(catalog = loadCatalog()) {
         }
       }
     }
-    const ambiguousPartial = [...scores.values()].filter(match => match.partial).length > 1;
-    if (valid && !ambiguousPartial) {
+    // Fuzzy matching also runs when a partial name matched: a one-letter typo of a whole name
+    // ("Lafitte" → Lafite) must be able to compete with an exact word inside a longer name
+    // ("Smith Haut Lafitte"). When both are strong, the result is reported as ambiguous below.
+    if (valid) {
       const first = bare.split(" ")[0];
       const overlap = new Map<string, number>();
       const signatures = [...deletionKeys(first)];
@@ -206,7 +208,7 @@ export function createMatcher(catalog = loadCatalog()) {
       const phoneticKeys = sounds.get(sound) ?? new Set<string>();
       const shortlist = [...overlap].sort((a, b) => b[1] - a[1]).slice(0, 64).map(([key]) => key);
       for (const key of new Set([...shortlist, ...phoneticKeys])) {
-        if (key === bare || key.startsWith(bare) || bare.startsWith(key + " ")) continue;
+        if (key === bare || allowFuzzyKey?.(bare, key) === false) continue;
         const keyFirst = key.split(" ")[0];
         const givenDistance = damerauLevenshtein(first, keyFirst);
         if (givenDistance > 1 && (!phoneticKeys.has(key) || phonetic(first) !== phonetic(keyFirst))) continue;
@@ -220,13 +222,18 @@ export function createMatcher(catalog = loadCatalog()) {
         for (const match of index.get(key)!.values()) record({ ...match, via: "fuzzy", key, confidence });
       }
     }
-    const candidates = [...scores.values()].sort((a, b) => b.confidence - a.confidence);
+    const hasPartial = [...scores.values()].some(item => item.partial);
+    // Once a partial name matched, only strong fuzzy hits (≥ 0.8) may compete with it.
+    const candidates = [...scores.values()].filter(item => !hasPartial || item.partial || item.confidence >= 0.8)
+      .sort((a, b) => b.confidence - a.confidence);
     const best = candidates[0];
     const confidence = best?.confidence ?? 0;
     const margin = confidence - (candidates[1]?.confidence ?? 0);
-    const status = !valid ? "invalid" : !best ? "unrecognised" : margin === 0 ? "ambiguous"
+    // A unique partial name competing with a strong whole-name fuzzy hit is genuinely ambiguous.
+    const contested = contenders(candidates).length > 1;
+    const status = !valid ? "invalid" : !best ? "unrecognised" : margin === 0 || contested ? "ambiguous"
       : best.partial ? "partial" : "matched";
-    return { status, best, candidates, confidence, margin } as const;
+    return { status, best, candidates, confidence, margin: contested ? 0 : margin } as const;
   }
 
   function validate(producerId: string, questionId: string) {
@@ -234,11 +241,22 @@ export function createMatcher(catalog = loadCatalog()) {
     return Boolean(producer && isEligible(producer, getQuestion(questionId)));
   }
 
+  /** Distinct producers in a partial-vs-strong-fuzzy contest (empty when there is no partial). */
+  function contenders(candidates: readonly Scored[]): Scored[] {
+    if (candidates[0]?.confidence === 1 || !candidates.some(item => item.partial)) return [];
+    const strong = candidates.filter(item => item.partial || item.confidence >= 0.8);
+    const unique = new Map(strong.map(item => [item.producer.id, item]));
+    return unique.size > 1 && strong.some(item => !item.partial) ? [...unique.values()] : [];
+  }
+
   function match(input: string, questionId: string): MatchResult {
     const result = identify(input);
     if (result.status === "invalid" || result.status === "unrecognised") return { outcome: result.status };
     let matches = result.candidates.filter(item => item.confidence === result.confidence);
-    if (matches.length > 1 && result.confidence === 1) {
+    const contested = contenders(result.candidates);
+    if (contested.length > 1) matches = contested;
+    if (matches.length > 1 && (result.confidence === 1 || contested.length > 1)) {
+      // After submission it is safe to use the question: prefer the candidate that fits it.
       const eligible = matches.filter(item => validate(item.producer.id, questionId));
       if (eligible.length) matches = eligible;
     }

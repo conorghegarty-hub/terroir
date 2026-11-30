@@ -1,5 +1,5 @@
 import "server-only";
-import { loadCatalog, type Producer } from "./catalog";
+import { loadCatalog, publicAppellationIds, type Producer } from "./catalog";
 import { APPELLATIONS, REGIONS, type RegionId } from "./data/appellations";
 
 export const ROUND_LABELS = [
@@ -46,12 +46,12 @@ export function getQuestion(id: string): Question {
 
 export function isEligible(producer: Producer, question: Question): boolean {
   if (producer.pending) return false;
-  const apps = producer.relationships.filter(item => item.status !== "disputed");
+  const apps = publicAppellationIds(producer);
   if (question.kind === "region") {
     return producer.regionsOther.includes(question.region)
-      || apps.some(item => appRegions.get(item.appellationId) === question.region);
+      || apps.some(id => appRegions.get(id) === question.region);
   }
-  return apps.some(item => item.appellationId === question.id.slice(4));
+  return apps.includes(question.id.slice(4));
 }
 
 export function eligibleProducers(question: Question, catalog = loadCatalog()): Producer[] {

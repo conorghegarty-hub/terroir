@@ -121,13 +121,27 @@ function list(value: unknown, max = 100): string[] {
   return [...new Set(value.map(item => required(item, "list item")))];
 }
 
-function producerFields(value: unknown): ProducerFields {
+function producerFields(value: unknown, editing: true): Partial<ProducerFields>;
+function producerFields(value: unknown): ProducerFields;
+function producerFields(value: unknown, editing = false): Partial<ProducerFields> {
   if (!value || typeof value !== "object") throw new HttpError(400, "Missing producer details");
   const fields = value as Record<string, unknown>;
   const { type, estimatedTier, verification } = fields;
   if (typeof type !== "string" || !Object.hasOwn(TYPE_LABELS, type)
     || typeof estimatedTier !== "number" || ![1, 2, 3, 4, 5].includes(estimatedTier)
-    || !verification || typeof verification !== "object") throw new HttpError(400, "Invalid producer details");
+    || (!editing && (!verification || typeof verification !== "object"))) throw new HttpError(400, "Invalid producer details");
+  const regionsOther = list(fields.regionsOther) as RegionId[];
+  if (regionsOther.some(id => !REGIONS.some(item => item.id === id))) throw new HttpError(400, "Invalid region ID");
+  const details = { name: required(fields.name, "name"), commune: required(fields.commune, "commune"),
+    aliases: list(fields.aliases), regionsOther, type: type as ProducerFields["type"],
+    pending: fields.pending === true, officialWebsite: fields.officialWebsite ? evidenceUrl(fields.officialWebsite) : null,
+    estimatedTier: estimatedTier as Tier };
+  if (editing) {
+    const note = (verification as Record<string, unknown> | undefined)?.note;
+    return { ...details, ...(note !== undefined ? { verification: {
+      status: "editorial", sourceUrl: null, verifiedAt: null, note: note ? required(note, "note", 2_000) : "",
+    } } : {}) };
+  }
   const { status, sourceUrl, verifiedAt, note } = verification as Record<string, unknown>;
   if (status !== "editorial" && status !== "verified" && status !== "disputed") {
     throw new HttpError(400, "Invalid verification status");
@@ -142,15 +156,9 @@ function producerFields(value: unknown): ProducerFields {
   }
   if (date) assertDate(date);
   const appellations = list(fields.appellations);
-  const regionsOther = list(fields.regionsOther) as RegionId[];
-  const pending = fields.pending === true;
-  if ((!pending && !appellations.length && !regionsOther.length)
-    || appellations.some(id => !APPELLATIONS.some(item => item.id === id))
-    || regionsOther.some(id => !REGIONS.some(item => item.id === id))) throw new HttpError(400, "Invalid appellation or region ID");
-  return { name: required(fields.name, "name"), commune: required(fields.commune, "commune"),
-    aliases: list(fields.aliases), appellations, regionsOther, type: type as ProducerFields["type"],
-    pending, officialWebsite: fields.officialWebsite ? evidenceUrl(fields.officialWebsite) : null,
-    estimatedTier: estimatedTier as Tier,
+  if ((!details.pending && !appellations.length && !regionsOther.length)
+    || appellations.some(id => !APPELLATIONS.some(item => item.id === id))) throw new HttpError(400, "Invalid appellation or region ID");
+  return { ...details, appellations,
     verification: { status, sourceUrl: source, verifiedAt: date, note: note ? required(note, "note", 2_000) : "" } };
 }
 
@@ -177,7 +185,7 @@ async function mutate(store: Store, section: string, input: Record<string, unkno
     }
     const id = required(input.id, "producer ID");
     if (action === "relationship") return saveCatalogOverlay(store, { kind: "relationship", id, relationship: relationshipFields(input) });
-    if (action === "edit") return saveCatalogOverlay(store, { kind: "edit", id, changes: producerFields(input.producer) });
+    if (action === "edit") return saveCatalogOverlay(store, { kind: "edit", id, changes: producerFields(input.producer, true) });
     if (action === "merge") return saveCatalogOverlay(store, { kind: "merge", id, into: required(input.into, "target ID") });
     if (action === "delete") return saveCatalogOverlay(store, { kind: "delete", id });
   }

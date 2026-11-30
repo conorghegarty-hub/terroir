@@ -8,6 +8,12 @@ import type { StoreState } from "./store/types";
 const windowMs = 10_000;
 const windows = new Map<string, number[]>();
 let lastCleanup = 0;
+// Ranked modes: a name typed left-to-right is a prefix of the full name, so a blanket prefix ban
+// suppressed nearly every suggestion. Allow a prefix once it covers ≥ 60% of the name; short
+// openings such as "Arm" or "Chat" still return nothing, so the catalogue cannot be fished.
+const PREFIX_MIN_COVERAGE = 0.6;
+const allowRankedFuzzyKey = (input: string, key: string) =>
+  !(key.startsWith(input) && input.length / key.length < PREFIX_MIN_COVERAGE) && !input.startsWith(key + " ");
 
 export function allowSuggestions(player: string, ip: string | undefined, now: number): boolean {
   if (now - lastCleanup >= windowMs) {
@@ -29,7 +35,7 @@ export function suggest(state: StoreState, session: Pick<GameSession, "mode" | "
   // Practice without learning mode gets the same strict single correction as ranked modes.
   if (letterCount(input) < (assisted ? 3 : 5)) return {};
   const matcher = matcherFor(state);
-  const result = matcher.identify(input);
+  const result = matcher.identify(input, assisted ? undefined : allowRankedFuzzyKey);
   if (assisted) {
     const unique = new Map([...result.candidates.map(item => item.producer), ...matcher.prefix(input)]
       .map(producer => [producer.id, producer.name]));

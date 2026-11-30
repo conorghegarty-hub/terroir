@@ -3,7 +3,7 @@ import type {
   AtlasResponse, GeoResponse, LeaderboardResponse, PlayerResponse, PublicQuestion, ResultsResponse,
   RevealedProducer, StartGameResponse, StatsResponse,
 } from "@/lib/api-types";
-import { loadCatalog, type Producer } from "./catalog";
+import { loadCatalog, producerDescription, publicAppellationIds, type Producer } from "./catalog";
 import { challengeNumber, parisDateKey } from "./challenges";
 import { APPELLATIONS, REGIONS } from "./data/appellations";
 import { playerStats, totalScore, type GameSession, type RoundState } from "./game";
@@ -25,11 +25,11 @@ export const responseMs = (round: RoundState) => round.answeredAt === undefined 
 export const correctCount = (session: GameSession) => session.rounds.filter(round => round.result?.outcome === "correct").length;
 const tierLevel = (round: RoundState) => round.result?.tier ?? null;
 
-export function reveal(producer: Producer): RevealedProducer {
+export function reveal(producer: Producer, catalogEntry = producer): RevealedProducer {
   return { country: producer.country ?? "France", officialWebsite: producer.officialWebsite, id: producer.id, name: producer.name, commune: producer.commune, regionName: producer.region ? regionNames.get(producer.region)! : producer.country ?? "",
-    appellationNames: producer.appellations.map(id => appNames.get(id)!),
-    type: TYPE_LABELS[producer.type], description: producer.description,
-    verificationStatus: producer.verification.status, sourceUrl: producer.verification.sourceUrl };
+    appellationNames: publicAppellationIds(catalogEntry).map(id => appNames.get(id)!),
+    type: TYPE_LABELS[producer.type], description: producerDescription({ ...catalogEntry, commune: producer.commune }),
+    verificationStatus: catalogEntry.verification.status, sourceUrl: catalogEntry.verification.sourceUrl };
 }
 
 export function publicQuestion(id: string, round: number): PublicQuestion {
@@ -92,6 +92,7 @@ export function leaderboard(state: StoreState, date: string, playerId: string): 
 export function gameResults(state: StoreState, session: GameSession, origin: string): ResultsResponse {
   if (session.finishedAt === undefined) throw new HttpError(403, "Game is unfinished");
   const catalog = loadCatalog(state);
+  const producersById = new Map(catalog.map(producer => [producer.id, producer]));
   const { personalBest, streak } = playerStats(state, session.playerId);
   const score = totalScore(session);
   const maxScore = session.rounds.length * 100;
@@ -101,7 +102,8 @@ export function gameResults(state: StoreState, session: GameSession, origin: str
   const position = ranking.findIndex(item => item.id === session.id) + 1;
   const rounds = session.rounds.map((round, index) => ({
     round: index + 1, question: publicQuestion(session.questions[index], index + 1), answer: round.answer || null,
-    outcome: round.result!.outcome, ...(round.result?.producer ? { producer: reveal(round.result.producer) } : {}),
+    outcome: round.result!.outcome, ...(round.result?.producer
+      ? { producer: reveal(round.result.producer, producersById.get(round.result.producer.id)) } : {}),
     tierLevel: tierLevel(round), points: round.points, responseMs: responseMs(round), basis: round.result?.basis,
   }));
   const rare = rounds.filter(round => round.tierLevel && round.producer)
@@ -140,11 +142,11 @@ export function atlas(state: StoreState, query: URLSearchParams): AtlasResponse 
   const type = query.get("type");
   const country = query.get("country");
   const matching = loadCatalog(state).filter(producer => !producer.pending && (!country || producer.country === country) && (!region || producer.region === region)
-    && (!app || producer.appellations.includes(app)) && (!type || TYPE_LABELS[producer.type] === type)
+    && (!app || publicAppellationIds(producer).includes(app)) && (!type || TYPE_LABELS[producer.type] === type)
     && (!q || [producer.name, producer.commune, ...producer.aliases].some(value => normalize(value).includes(q))))
     .sort(byName);
   return { total: matching.length, producers: matching.slice(0, 200).map(producer => ({
-    ...reveal(producer), appellationIds: producer.appellations, region: producer.region!,
+    ...reveal(producer), appellationIds: publicAppellationIds(producer), region: producer.region!,
   })) };
 }
 

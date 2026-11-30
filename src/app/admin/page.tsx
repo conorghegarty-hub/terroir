@@ -55,6 +55,12 @@ function RelationshipForm({ producer, appellationId, save }: {
   }}>
     <h3 className="font-display text-xl sm:col-span-2">Appellation relationship</h3>
     {!producer && <Field label="Producer ID"><input className={input} name="producerId" required /></Field>}
+    {producer && producer.relationships.length > 0 && <ul className="text-sm sm:col-span-2">
+      {producer.relationships.map(item => <li key={item.appellationId}>
+        <button type="button" className="underline" onClick={() => setPicked(item.appellationId)}>{item.appellationId}</button>
+        {" · "}{item.status}
+      </li>)}
+    </ul>}
     <Field label="Appellation ID"><input className={input} required value={picked} onChange={event => setPicked(event.target.value)} /></Field>
     <Field label="Status"><select key={picked} className={input} name="status" defaultValue={relationship?.status ?? "editorial"}>
       <option>editorial</option><option>verified</option><option>disputed</option>
@@ -65,10 +71,9 @@ function RelationshipForm({ producer, appellationId, save }: {
   </form>;
 }
 
-function ProducerForm({ producer, geo, save, cancel, fromReview = false }: {
-  producer?: Producer; geo?: GeoResponse; fromReview?: boolean; save: (value: ProducerFields) => void; cancel: () => void;
+function ProducerForm({ producer, geo, save, cancel }: {
+  producer?: Producer; geo?: GeoResponse; save: (value: ProducerFields) => void; cancel: () => void;
 }) {
-  const [status, setStatus] = useState<ProducerFields["verification"]["status"]>(producer?.verification.status ?? "editorial");
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -79,7 +84,7 @@ function ProducerForm({ producer, geo, save, cancel, fromReview = false }: {
       aliases: split("aliases", ";"), appellations: split("appellations", ","),
       regionsOther: split("regions", ",") as ProducerFields["regionsOther"],
       estimatedTier: Number(get("tier")) as ProducerFields["estimatedTier"],
-      verification: { status, sourceUrl: get("source") || null, verifiedAt: get("date") || null, note: get("note") } });
+      verification: { status: "editorial", sourceUrl: null, verifiedAt: null, note: get("note") } });
   }
   return <form onSubmit={submit} className={panel + " grid gap-4 sm:grid-cols-2"}>
     <h2 className="font-display text-3xl sm:col-span-2">{producer ? "Edit producer" : "Add producer"}</h2>
@@ -92,15 +97,10 @@ function ProducerForm({ producer, geo, save, cancel, fromReview = false }: {
       {[1, 2, 3, 4, 5].map(n => <option key={n}>{n}</option>)}
     </select></Field>
     <Field label="Aliases, separated by semicolons"><input className={input} name="aliases" defaultValue={producer?.aliases.join("; ")} /></Field>
-    <Field label="Appellation IDs, separated by commas"><input className={input} name="appellations" defaultValue={producer?.appellations.join(", ")} /></Field>
+    {!producer && <Field label="Appellation IDs, separated by commas"><input className={input} name="appellations" /></Field>}
     <Field label="Other region IDs, separated by commas"><input className={input} name="regions" defaultValue={producer?.regionsOther.join(", ")} /></Field>
     <Field label="Official website"><input className={input} name="website" type="url" defaultValue={producer?.officialWebsite ?? ""} /></Field>
     <Field label="Pending verification"><input name="pending" type="checkbox" defaultChecked={producer?.pending} /></Field>
-    {!fromReview && <Field label="Verification status"><select className={input} value={status} onChange={e => setStatus(e.target.value as typeof status)}>
-      {["editorial", "verified", "disputed"].map(value => <option key={value}>{value}</option>)}
-    </select></Field>}
-    {!fromReview && <Field label="Source URL"><input className={input} name="source" type="url" required={status === "verified"} defaultValue={producer?.verification.sourceUrl ?? ""} /></Field>}
-    {!fromReview && <Field label="Verification date"><input className={input} name="date" type="date" required={status === "verified"} defaultValue={producer?.verification.verifiedAt?.slice(0, 10) ?? ""} /></Field>}
     <Field label="Verification note"><textarea className={input} name="note" defaultValue={producer?.verification.note} /></Field>
     <details className="text-sm sm:col-span-2"><summary>Appellation and region IDs</summary>
       <p className="mt-2">Appellations · {geo?.appellations.map(item => item.id).join(", ")}</p>
@@ -242,7 +242,7 @@ export default function AdminPage() {
             {item.status === "pending" && <RelationshipForm
               appellationId={(item.questionId ?? item.submission?.questionId)?.match(/^app:(.+)$/)?.[1]}
               save={fields => void change({ ...fields, id: item.id })} />}
-            {reviewAdd === item.id && item.status === "pending" && <ProducerForm geo={geo} fromReview
+            {reviewAdd === item.id && item.status === "pending" && <ProducerForm geo={geo}
               cancel={() => setReviewAdd(null)} save={producer => void change({ id: item.id, action: "accept", producer }, () => setReviewAdd(null))} />}
           </section>)}
         </>}
