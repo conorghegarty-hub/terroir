@@ -1,0 +1,120 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-burgundy: #451c2b;
+  --color-burgundy-soft: #6b3446;
+  --color-ivory: #f7f2e8;
+  --color-parchment: #efe7d6;
+  --color-forest: #243d32;
+  --color-gold: #b39a64;
+  --color-gold-pale: #d8c9a3;
+  --color-charcoal: #252525;
+  --color-ink-muted: #5d5650;
+  --font-display: var(--font-cormorant), "Cormorant Garamond", Georgia, serif;
+  --font-sans: var(--font-inter), Inter, system-ui, sans-serif;
+  --radius-sm: 2px;
+  --radius-md: 3px;
+}
+
+:root {
+  color-scheme: light;
+}
+
+html {
+  background: var(--color-ivory);
+}
+
+body {
+  color: var(--color-charcoal);
+  font-family: var(--font-sans);
+  background-color: var(--color-ivory);
+  /* Subtle paper grain: an SVG fractal-noise tile at very low opacity. */
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.27 0 0 0 0 0.2 0 0 0 0 0.12 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.55), transparent 60%);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: rgba(179, 154, 100, 0.35);
+}
+
+/* Typographic helpers */
+.font-display {
+  font-family: var(--font-display);
+}
+
+.smallcaps {
+  font-variant: all-small-caps;
+  letter-spacing: 0.12em;
+}
+
+.eyebrow {
+  font-family: var(--font-sans);
+  font-size: 0.7rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--color-forest);
+}
+
+/* Thin decorative rules */
+.rule-gold {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--color-gold) 12%, var(--color-gold) 88%, transparent);
+}
+
+.rule-ornament {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--color-gold);
+}
+.rule-ornament::before,
+.rule-ornament::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.7;
+}
+
+/* Hairline double frame, like an auction catalogue plate */
+.plate {
+  border: 1px solid rgba(179, 154, 100, 0.55);
+  outline: 1px solid rgba(179, 154, 100, 0.25);
+  outline-offset: 4px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 253, 248, 0.55);
+}
+
+.focus-ring:focus-visible,
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--color-gold);
+  outline-offset: 2px;
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.fade-up {
+  animation: fade-up 180ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
