@@ -17,7 +17,16 @@ export class PostgresStore implements Store {
   private readonly pool: Pool;
 
   constructor(connectionString: string) {
-    this.pool = new Pool({ connectionString });
+    const local = /@(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(connectionString);
+    this.pool = new Pool({
+      connectionString,
+      // Hosted Postgres (Supabase) requires TLS; its pooler certificate is not in Node's default CA store.
+      ssl: local ? undefined : { rejectUnauthorized: false },
+      // Serverless functions run many instances: keep each instance's pool small.
+      max: 3,
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 10_000,
+    });
   }
 
   private async withTransaction<T>(begin: string, operation: (client: PoolClient) => Promise<T>): Promise<T> {
