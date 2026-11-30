@@ -12,7 +12,7 @@ export async function GET(request: Request) {
     SESSION_SECRET: has("SESSION_SECRET"),
     CHALLENGE_SECRET: has("CHALLENGE_SECRET"),
     ADMIN_PASSWORD: has("ADMIN_PASSWORD"),
-    DATABASE_URL: has("DATABASE_URL"),
+    DATABASE_URL: has("DATABASE_URL") || has("NEON_DATABASE_URL") || has("POSTGRES_URL"),
   };
   let store: { kind: string; ok: boolean; error?: string } = { kind: config.DATABASE_URL ? "postgres" : "file", ok: false };
   try {

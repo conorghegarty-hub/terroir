@@ -15,7 +15,8 @@ export function readEnv(env = process.env) {
     sessionSecret: env.SESSION_SECRET?.trim() || "terroir-local-session",
     challengeSecret: env.CHALLENGE_SECRET?.trim() || "terroir-local-challenge",
     adminPassword: env.ADMIN_PASSWORD || undefined,
-    databaseUrl: env.DATABASE_URL?.trim() || undefined,
+    // DATABASE_URL, or the pooled URL the Vercel–Neon integration creates (prefix "NEON").
+    databaseUrl: env.DATABASE_URL?.trim() || env.NEON_DATABASE_URL?.trim() || env.POSTGRES_URL?.trim() || undefined,
   };
 }
 

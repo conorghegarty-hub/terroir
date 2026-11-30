@@ -1,6 +1,7 @@
 import "server-only";
 import { Pool, type PoolClient } from "pg";
 import { emptyState, tables, validateState, type Store, type StoreState } from "./types";
+import { SCHEMA_SQL } from "./schema";
 
 const collections = Object.keys(tables) as (keyof StoreState)[];
 
@@ -29,7 +30,30 @@ export class PostgresStore implements Store {
     });
   }
 
+  private schemaReady: Promise<void> | undefined;
+
+  /** Creates the tables on first use (idempotent; serialised with an advisory lock). */
+  private ensureSchema(): Promise<void> {
+    this.schemaReady ??= (async () => {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SELECT pg_advisory_xact_lock(713490027)");
+        await client.query(SCHEMA_SQL);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        this.schemaReady = undefined;
+        throw error;
+      } finally {
+        client.release();
+      }
+    })();
+    return this.schemaReady;
+  }
+
   private async withTransaction<T>(begin: string, operation: (client: PoolClient) => Promise<T>): Promise<T> {
+    await this.ensureSchema();
     const client = await this.pool.connect();
     try {
       await client.query(begin);
