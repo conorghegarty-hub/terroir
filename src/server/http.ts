@@ -49,7 +49,14 @@ export function handleError(error: unknown): Response {
 }
 
 export async function withPlayer(request: Request, run: (store: Store, playerId: string) => Promise<Response>) {
-  const current = readPlayerId(cookie(request, "playerId"));
+  let current: string | undefined;
+  try {
+    current = readPlayerId(cookie(request, "playerId"));
+  } catch (error) {
+    // Misconfiguration (e.g. missing secrets in production): answer with JSON rather than an empty 500.
+    console.error(error);
+    return json({ error: "Server is not configured. See /api/health." }, 503);
+  }
   const id = current ?? randomUUID();
   let response: Response;
   try {
