@@ -76,8 +76,7 @@ export function GamePlayer({ mode, region, assisted, sessionId: presetSession, o
   const roundNumber = round?.round;
   const learning = game?.assisted === true;
   const suggestionKey = JSON.stringify([sessionId, roundNumber, normalized]);
-  const canSuggest = phase === "answer" && (mode !== "practice" || learning)
-    && letterCount(normalized) >= (learning ? 3 : 5);
+  const canSuggest = phase === "answer" && letterCount(normalized) >= (learning ? 3 : 5);
   const panel = canSuggest && dismissed !== suggestionKey && suggestionResult?.key === suggestionKey
     ? suggestionResult.data : undefined;
   const suggestions = panel?.suggestions ?? [];
@@ -377,7 +376,12 @@ export function GamePlayer({ mode, region, assisted, sessionId: presetSession, o
                 const step = event.key === "ArrowDown" ? 1 : -1;
                 setHighlighted(i => i < 0 && step < 0 ? suggestions.length - 1
                   : (i + step + suggestions.length) % suggestions.length);
-              } else if (!event.shiftKey && (event.key === "Tab" || event.key === "Enter") && suggestions[highlighted]) {
+              } else if (!event.shiftKey && event.key === "Tab" && suggestions.length) {
+                // Tab accepts the highlighted suggestion, or the first one if none is highlighted.
+                event.preventDefault();
+                acceptSuggestion(suggestions[highlighted >= 0 ? highlighted : 0]);
+              } else if (event.key === "Enter" && suggestions[highlighted]) {
+                // Enter only accepts when the player has explicitly highlighted a suggestion.
                 event.preventDefault();
                 acceptSuggestion(suggestions[highlighted]);
               }

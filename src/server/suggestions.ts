@@ -26,7 +26,7 @@ export function allowSuggestions(player: string, ip: string | undefined, now: nu
 
 export function suggest(state: StoreState, session: Pick<GameSession, "mode" | "assisted">, input: string): SuggestResponse {
   const assisted = session.mode === "practice" && session.assisted;
-  if (session.mode === "practice" && !assisted) return {};
+  // Practice without learning mode gets the same strict single correction as ranked modes.
   if (letterCount(input) < (assisted ? 3 : 5)) return {};
   const matcher = matcherFor(state);
   const result = matcher.identify(input);

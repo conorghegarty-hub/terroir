@@ -85,16 +85,16 @@ Domaine Delétang | | Saint-Martin-le-Beau | D | montlouis | 5
 Domaine Ludovic Chanson | | Montlouis-sur-Loire | D | montlouis | 5
 La Grange Tiphaine | | Amboise | D | montlouis | 5
 Domaine Laurent Chatenay | | Montlouis-sur-Loire | D | montlouis | 5
-Clos Rougeard | Foucault | Chacé | E | saumur-champigny | 2
-Domaine des Roches Neuves | Thierry Germain | Varrains | D | saumur-champigny | 4
-Château de Villeneuve | | Souzay-Champigny | C | saumur-champigny | 4
+Clos Rougeard | Foucault | Chacé | E | saumur-champigny,saumur | 2
+Domaine des Roches Neuves | Thierry Germain | Varrains | D | saumur-champigny,saumur | 4
+Château de Villeneuve | | Souzay-Champigny | C | saumur-champigny,saumur | 4
 Domaine Filliatreau | | Chaintres | D | saumur-champigny | 5
-Château du Hureau | | Dampierre-sur-Loire | C | saumur-champigny | 5
+Château du Hureau | | Dampierre-sur-Loire | C | saumur-champigny,saumur | 5
 Domaine des Sanzay | | Varrains | D | saumur-champigny | 5
 Domaine Antoine Sanzay | | Varrains | D | saumur-champigny | 5
 Domaine de Saint-Just | | Saint-Just-sur-Dive | D | saumur-champigny | 5
 Domaine de la Porte Saint-Jean | Sylvain Dittière | Montreuil-Bellay | D | saumur-champigny | 5
-Domaine Arnaud Lambert | | Saint-Just-sur-Dive | D | saumur-champigny | 5
+Domaine Arnaud Lambert | | Saint-Just-sur-Dive | D | saumur-champigny,saumur | 5
 Château de Targé | | Parnay | C | saumur-champigny | 5
 Domaine Lavigne | | Varrains | D | saumur-champigny | 5
 Robert et Marcel | Cave de Saumur | Saint-Cyr-en-Bourg | V | saumur-champigny | 5

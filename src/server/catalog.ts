@@ -7,6 +7,9 @@ import loire from "./data/producers/loire-alsace-champagne";
 import rhone from "./data/producers/rhone-beaujolais";
 import south from "./data/producers/south-and-east";
 import international from "./data/producers/international";
+import franceAdditions from "./data/producers/france-additions";
+import international2 from "./data/producers/international-2";
+import pending from "./data/producers/pending";
 import { normalize } from "@/lib/producer-name";
 import type { StoreState } from "./store/types";
 
@@ -141,7 +144,7 @@ export function parseProducers(sources: Record<string, string>): Producer[] {
   });
 }
 
-const seed = parseProducers({ bordeaux, burgundy, loire, rhone, south, international });
+const seed = parseProducers({ bordeaux, burgundy, loire, rhone, south, international, international2, franceAdditions, pending });
 
 export function loadCatalog(state?: Pick<StoreState, "overlays">): Producer[] {
   const catalog = new Map(seed.map(producer => [producer.id, structuredClone(producer)]));
