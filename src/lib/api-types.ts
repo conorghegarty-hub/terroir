@@ -7,6 +7,7 @@ export interface PublicQuestion {
   id: string;                 // opaque question id, e.g. "app:cornas" (geography is public)
   kind: "region" | "appellation";
   name: string;               // "Cornas"
+  country: string;
   regionName: string;         // "Northern Rhône"
   subregion?: string;         // "Côte de Nuits"
   scope?: string;             // eligibility note
@@ -16,7 +17,7 @@ export interface PublicQuestion {
   lon: number;
 }
 
-export interface StartGameRequest { mode: GameMode; region?: string; roomCode?: string }
+export interface StartGameRequest { mode: GameMode; region?: string; roomCode?: string; assisted?: boolean }
 export interface StartGameResponse {
   sessionId: string;
   mode: GameMode;
@@ -24,6 +25,7 @@ export interface StartGameResponse {
   timeLimitSec: number;       // 25, or 15 in expert mode
   readSec: number;            // 3
   challengeNumber?: number;   // daily only
+  assisted?: boolean;
   ranked: boolean;            // false for practice, or for a daily replay
   resumeRound?: number;       // when resuming an unfinished session
   totalScore: number;
@@ -50,6 +52,8 @@ export type AnswerOutcome =
   | "invalid";
 
 export interface RevealedProducer {
+  country: string;
+  officialWebsite?: string | null;
   id: string;
   name: string;
   commune: string;
@@ -120,7 +124,7 @@ export interface PlayerResponse {
 }
 
 export interface GeoResponse {
-  regions: { id: string; name: string; frenchName: string; lat: number; lon: number }[];
+  regions: { id: string; name: string; frenchName: string; country: string; lat: number; lon: number }[];
   appellations: { id: string; name: string; region: string; subregion?: string; lat: number; lon: number; difficulty: number }[];
 }
 
@@ -155,7 +159,7 @@ export interface StatsResponse {
     producers: number;
     appellations: number;
     regions: number;
-    byRegion: { region: string; name: string; producers: number; appellations: number }[];
+    byRegion: { region: string; name: string; country: string; producers: number; appellations: number }[];
     byType: { type: string; count: number }[];
     verification: { editorial: number; verified: number; disputed: number };
   };
@@ -168,3 +172,5 @@ export interface StatsResponse {
   };
   me?: { gamesPlayed: number; personalBest: number | null; averageScore: number | null; streak: number; tierCounts: number[] };
 }
+
+export interface SuggestResponse { suggestions?: string[]; hint?: string }

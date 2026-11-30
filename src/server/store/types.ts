@@ -32,6 +32,12 @@ export interface ReviewRequest {
   id: string;
   submissionId: string;
   note?: string;
+  answer?: string;
+  questionId?: string;
+  questionName?: string;
+  createdAt?: string;
+  suggestedMatches?: string[];
+  playerEvidence?: { text?: string; url?: string };
   status: "pending" | "accepted" | "rejected";
   producerId?: string;
 }

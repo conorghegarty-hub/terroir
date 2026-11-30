@@ -10,6 +10,7 @@ const TYPES = ["", "Domaine", "Château", "Maison", "Cooperative", "Grower", "Es
 
 export function AtlasView() {
   const [geo, setGeo] = useState<GeoResponse | null>(null);
+  const [country, setCountry] = useState("");
   const [region, setRegion] = useState("");
   const [appellation, setAppellation] = useState("");
   const [type, setType] = useState("");
@@ -27,6 +28,7 @@ export function AtlasView() {
       setLoading(true);
       const p = new URLSearchParams();
       if (q.trim()) p.set("q", q.trim());
+      if (country) p.set("country", country);
       if (region) p.set("region", region);
       if (appellation) p.set("appellation", appellation);
       if (type) p.set("type", type);
@@ -40,13 +42,13 @@ export function AtlasView() {
       clearTimeout(t);
       ctrl.abort();
     };
-  }, [q, region, appellation, type]);
+  }, [q, country, region, appellation, type]);
 
   const regionApps = useMemo(() => (geo?.appellations ?? []).filter((a) => !region || a.region === region), [geo, region]);
 
   const points: MapPoint[] = useMemo(() => {
     if (!geo) return [];
-    if (!region) return geo.regions.map((r) => ({ id: r.id, label: r.name, lat: r.lat, lon: r.lon, kind: "region" as const }));
+    if (!region) return geo.regions.filter(r => r.country === "France").map((r) => ({ id: r.id, label: r.name, lat: r.lat, lon: r.lon, kind: "region" as const }));
     return regionApps.map((a) => ({ id: a.id, label: a.name, lat: a.lat, lon: a.lon, kind: "appellation" as const }));
   }, [geo, region, regionApps]);
 
@@ -65,6 +67,8 @@ export function AtlasView() {
 
   const selectedRegion = geo?.regions.find((r) => r.id === region);
 
+  const mapCountry = selectedRegion?.country || country || "France";
+
   return (
     <div className="mx-auto max-w-6xl px-5 pt-10 sm:px-8">
       <header className="text-center">
@@ -80,13 +84,14 @@ export function AtlasView() {
         <aside className="lg:sticky lg:top-6 lg:self-start">
           <div className="plate p-4">
             <div className="flex items-baseline justify-between">
-              <p className="font-display text-2xl">{selectedRegion ? selectedRegion.name : "France"}</p>
+              <p className="font-display text-2xl">{selectedRegion ? selectedRegion.name : mapCountry === "France" ? "France" : ""}</p>
               {region && (
                 <button onClick={() => { setRegion(""); setAppellation(""); }} className="text-xs tracking-[0.12em] uppercase text-forest underline decoration-gold">
                   All regions
                 </button>
               )}
             </div>
+            {mapCountry === "France" ? <>
             <FranceMap
               points={points}
               highlightId={appellation || null}
@@ -98,6 +103,7 @@ export function AtlasView() {
               className="mx-auto mt-2 h-auto w-full max-w-sm lg:max-w-none"
             />
             <p className="mt-1 text-[0.7rem] italic text-ink-muted">Schematic map. Select a region, then an appellation.</p>
+            </> : <p className="eyebrow mt-2">{mapCountry}</p>}
           </div>
 
           {region && (
@@ -116,7 +122,7 @@ export function AtlasView() {
         </aside>
 
         <section>
-          <div className="grid gap-2 sm:grid-cols-[1fr_auto_auto]">
+          <div className="grid gap-2 sm:grid-cols-2">
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
@@ -124,6 +130,11 @@ export function AtlasView() {
               className="rounded-sm border border-gold/60 bg-white/70 px-4 py-2.5 focus:border-burgundy focus:outline-none"
               aria-label="Search producers"
             />
+            <select value={country} onChange={event => { setCountry(event.target.value); setRegion(""); setAppellation(""); }}
+              className="rounded-sm border border-gold/60 bg-white/70 px-3 py-2.5 text-sm" aria-label="Filter by country">
+              <option value="">All countries</option>
+              {[...new Set(geo?.regions.map(r => r.country))].map(name => <option key={name}>{name}</option>)}
+            </select>
             <select
               value={region}
               onChange={(e) => { setRegion(e.target.value); setAppellation(""); }}
@@ -131,7 +142,7 @@ export function AtlasView() {
               aria-label="Filter by region"
             >
               <option value="">All regions</option>
-              {geo?.regions.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+              {geo?.regions.filter(r => !country || r.country === country).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </select>
             <select value={type} onChange={(e) => setType(e.target.value)} className="rounded-sm border border-gold/60 bg-white/70 px-3 py-2.5 text-sm" aria-label="Filter by producer type">
               {TYPES.map((t) => <option key={t} value={t}>{t || "All types"}</option>)}

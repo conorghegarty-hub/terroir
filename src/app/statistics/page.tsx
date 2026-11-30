@@ -56,7 +56,7 @@ export default function StatisticsPage() {
             <div className="mt-8 space-y-2">
               {s.coverage.byRegion.map((r) => (
                 <div key={r.region} className="grid grid-cols-[9rem_1fr_3rem] items-center gap-3 text-sm">
-                  <span className="font-display text-lg leading-none">{r.name}</span>
+                  <span className="font-display text-lg leading-none">{r.name}<span className="eyebrow block mt-1">{r.country}</span></span>
                   <span className="h-2 bg-gold/20">
                     <span className="block h-2 bg-forest" style={{ width: `${(r.producers / maxRegion) * 100}%` }} />
                   </span>

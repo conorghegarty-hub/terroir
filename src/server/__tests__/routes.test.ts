@@ -1,6 +1,7 @@
 import "server-only";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as start } from "@/app/api/game/route";
+import { POST as suggest } from "@/app/api/game/[id]/suggest/route";
 import { POST as round } from "@/app/api/game/[id]/round/route";
 import { POST as answer } from "@/app/api/game/[id]/answer/route";
 import { POST as resume } from "@/app/api/game/[id]/resume/route";
@@ -176,7 +177,7 @@ describe("admin route authentication", () => {
     }), context({ section: "producers" }))).status).toBe(400);
   });
 
-  it("only changes a daily submission after the review is approved", async () => {
+  it("approves an alias without changing a daily score", async () => {
     const { game, session, ctx } = await daily();
     const served: RoundResponse = await (await round(request("game/round", "POST", session), ctx)).json();
     now = served.openAt + 3_000;
@@ -187,6 +188,9 @@ describe("admin route authentication", () => {
       sessionId: game.sessionId, round: 1, answer: answerText,
     }));
     expect(review.status).toBe(201);
+    expect(current.state.reviewRequests[0]).toMatchObject({ questionId: "region:bordeaux", questionName: "Bordeaux",
+      answer: current.state.submissions[0].answer, status: "pending", suggestedMatches: [],
+      createdAt: new Date(now).toISOString() });
     const { id } = await review.json();
     expect(current.state.submissions[0].points).toBe(0);
     const loggedIn = await login(request("admin/session", "POST", undefined, { password: "editorial-test-password" }));
@@ -194,7 +198,32 @@ describe("admin route authentication", () => {
       action: "accept", id, producerId: "chateau-margaux",
     }), context({ section: "review" }));
     expect(approved.status).toBe(200);
-    expect(current.state.submissions).toMatchObject([{ outcome: "correct", points: 10, producerId: "chateau-margaux" }]);
+    expect(current.state.submissions).toMatchObject([{ outcome: "unrecognised", points: 0 }]);
+    expect(current.state.overlays).toContainEqual({ kind: "alias", id: "chateau-margaux", alias: current.state.submissions[0].answer });
   });
 });
 
+
+describe("suggestion endpoint", () => {
+  it("enforces ownership, open-round timing, and a 30-request rolling limit", async () => {
+    const { session, ctx } = await daily();
+    const served: RoundResponse = await (await round(request("game/round", "POST", session), ctx)).json();
+    const query = { round: 1, input: "Armand Rouseau" };
+    const call = (guess = query, owner: string | null = session) =>
+      suggest(request("game/suggest", "POST", owner ?? undefined, guess), ctx);
+    expect((await call(query, null)).status).toBe(404);
+    expect((await call()).status).toBe(409);
+    now = served.openAt;
+    expect((await call({ ...query, round: 2 })).status).toBe(409);
+    const original = await call();
+    expect(await original.json()).toEqual({ suggestions: ["Domaine Armand Rousseau"] });
+    current.state.sessions[0].questions[0] = "app:chambertin";
+    expect(await (await call()).json()).toEqual({ suggestions: ["Domaine Armand Rousseau"] });
+    for (let i = 2; i < 30; i++) expect((await call()).status).toBe(200);
+    expect((await call()).status).toBe(429);
+    now += 10_000;
+    expect((await call()).status).toBe(200);
+    now = served.deadline;
+    expect((await call()).status).toBe(409);
+  });
+});

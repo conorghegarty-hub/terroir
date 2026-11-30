@@ -15,6 +15,7 @@ const INTRO: Record<Mode, { title: string; body: string }> = {
 };
 
 export function PlayScreen({ mode, region }: { mode: Mode; region?: string }) {
+  const [assisted, setAssisted] = useState(false);
   const [started, setStarted] = useState(false);
   const [chosenRegion, setChosenRegion] = useState<string | undefined>(region);
   const [geo, setGeo] = useState<GeoResponse | null>(null);
@@ -24,8 +25,9 @@ export function PlayScreen({ mode, region }: { mode: Mode; region?: string }) {
     fetch("/api/geo").then((r) => r.json()).then(setGeo).catch(() => {});
   }, [mode]);
 
-  if (started) return <GamePlayer mode={mode} region={chosenRegion} />;
+  if (started) return <GamePlayer mode={mode} region={chosenRegion} assisted={assisted} />;
 
+  const countries = [...new Set(geo?.regions.map(region => region.country))];
   const intro = INTRO[mode];
   const ready = mode !== "regional" || !!chosenRegion;
 
@@ -36,8 +38,10 @@ export function PlayScreen({ mode, region }: { mode: Mode; region?: string }) {
       <p className="mt-4 leading-relaxed text-charcoal/85">{intro.body}</p>
 
       {mode === "regional" && (
-        <div className="mt-8 grid grid-cols-2 gap-2 text-left sm:grid-cols-3">
-          {(geo?.regions ?? []).map((r) => (
+        <div className="mt-8 space-y-4 text-left">
+          {countries.map(country => <fieldset key={country} className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <legend className="eyebrow mb-2">{country}</legend>
+            {geo?.regions.filter(region => region.country === country).map((r) => (
             <button
               key={r.id}
               onClick={() => setChosenRegion(r.id)}
@@ -49,16 +53,21 @@ export function PlayScreen({ mode, region }: { mode: Mode; region?: string }) {
               <span className={`block text-[0.7rem] italic ${chosenRegion === r.id ? "text-ivory/80" : "text-ink-muted"}`}>{r.frenchName}</span>
             </button>
           ))}
+          </fieldset>)}
           {!geo && <p className="col-span-full text-center text-sm text-ink-muted">Unrolling the map…</p>}
         </div>
       )}
 
       <ul className="mx-auto mt-8 max-w-sm space-y-1.5 text-left text-[0.85rem] text-ink-muted">
         <li>· Three seconds to read, then {mode === "expert" ? "fifteen" : "twenty-five"} seconds to answer.</li>
-        <li>· Type a producer. There are no suggestions.</li>
         <li>· Rarer correct answers score more, up to 100 a round.</li>
         {(mode === "daily") && <li>· The Wine Atlas stays closed until you finish.</li>}
       </ul>
+
+      {mode === "practice" && <label className="mt-6 flex items-center justify-center gap-2 text-sm">
+        <input type="checkbox" checked={assisted} onChange={event => setAssisted(event.target.checked)} />
+        Learning mode: suggestions shown, results unranked
+      </label>}
 
       <button
         disabled={!ready}

@@ -1,13 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type {
   AnswerResponse,
   GameMode,
   RoundResponse,
   StartGameResponse,
+  SuggestResponse,
 } from "@/lib/api-types";
+import { letterCount, normalize } from "@/lib/producer-name";
 import { FranceMap } from "./FranceMap";
 import { RoundProgress, TimerRing } from "./GameChrome";
 import { RarityBadge } from "./RarityBadge";
@@ -17,6 +19,7 @@ type Phase = "starting" | "loading" | "waiting" | "read" | "answer" | "submittin
 interface Props {
   mode: GameMode;
   region?: string;
+  assisted?: boolean;
   /** Pre-created session (multiplayer rooms). */
   sessionId?: string;
   /** Called after each judged round (rooms use it to refresh the scoreboard). */
@@ -26,9 +29,9 @@ interface Props {
   resultsHref?: (sessionId: string) => string;
 }
 
-async function post<T>(url: string, body?: unknown): Promise<T> {
+async function post<T>(url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, {
-    method: "POST",
+    method: "POST", signal,
     headers: { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -41,28 +44,43 @@ async function post<T>(url: string, body?: unknown): Promise<T> {
 // One start request per mount, even when React runs effects twice (Strict Mode).
 // The player cookie is established first so concurrent requests can't mint two identities.
 const pendingStarts = new Map<string, Promise<StartGameResponse>>();
-function startOnce(mode: GameMode, region?: string, presetSession?: string): Promise<StartGameResponse> {
-  const key = `${mode}|${region ?? ""}|${presetSession ?? ""}`;
+function startOnce(mode: GameMode, region?: string, presetSession?: string, assisted?: boolean): Promise<StartGameResponse> {
+  const key = `${mode}|${region ?? ""}|${presetSession ?? ""}|${!!assisted}`;
   const existing = pendingStarts.get(key);
   if (existing) return existing;
   const p = (async () => {
     await fetch("/api/player", { cache: "no-store" }).catch(() => {});
     return presetSession
       ? post<StartGameResponse>(`/api/game/${presetSession}/resume`)
-      : post<StartGameResponse>("/api/game", { mode, region });
+      : post<StartGameResponse>("/api/game", { mode, region, assisted });
   })();
   pendingStarts.set(key, p);
   p.finally(() => setTimeout(() => pendingStarts.delete(key), 1500)).catch(() => {});
   return p;
 }
 
-export function GamePlayer({ mode, region, sessionId: presetSession, onRoundJudged, canAdvance = true, resultsHref }: Props) {
+export function GamePlayer({ mode, region, assisted, sessionId: presetSession, onRoundJudged, canAdvance = true, resultsHref }: Props) {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>("starting");
   const [error, setError] = useState<string | null>(null);
   const [game, setGame] = useState<StartGameResponse | null>(null);
   const [round, setRound] = useState<RoundResponse | null>(null);
   const [answer, setAnswer] = useState("");
+  const [suggestionResult, setSuggestionResult] = useState<{ key: string; data: SuggestResponse }>();
+  const [dismissed, setDismissed] = useState("");
+  const [highlighted, setHighlighted] = useState(-1);
+  const suggestionCache = useRef(new Map<string, SuggestResponse>());
+  const listId = useId();
+  const normalized = normalize(answer);
+  const sessionId = game?.sessionId;
+  const roundNumber = round?.round;
+  const learning = game?.assisted === true;
+  const suggestionKey = JSON.stringify([sessionId, roundNumber, normalized]);
+  const canSuggest = phase === "answer" && (mode !== "practice" || learning)
+    && letterCount(normalized) >= (learning ? 3 : 5);
+  const panel = canSuggest && dismissed !== suggestionKey && suggestionResult?.key === suggestionKey
+    ? suggestionResult.data : undefined;
+  const suggestions = panel?.suggestions ?? [];
   const [reveal, setReveal] = useState<AnswerResponse | null>(null);
   const [score, setScore] = useState(0);
   const [results, setResults] = useState<(number | null)[]>([]);
@@ -77,6 +95,9 @@ export function GamePlayer({ mode, region, sessionId: presetSession, onRoundJudg
   const loadRound = useCallback(async (sid: string) => {
     setPhase("loading");
     setAnswer("");
+    setDismissed("");
+    setHighlighted(-1);
+    suggestionCache.current.clear();
     setReveal(null);
     submittedRound.current = null;
     try {
@@ -106,7 +127,7 @@ export function GamePlayer({ mode, region, sessionId: presetSession, onRoundJudg
     let cancelled = false;
     (async () => {
       try {
-        const g = await startOnce(mode, region, presetSession);
+        const g = await startOnce(mode, region, presetSession, assisted);
         if (cancelled) return;
         setGame(g);
         setScore(g.totalScore);
@@ -121,7 +142,7 @@ export function GamePlayer({ mode, region, sessionId: presetSession, onRoundJudg
     return () => {
       cancelled = true;
     };
-  }, [mode, region, presetSession, loadRound]);
+  }, [mode, region, presetSession, assisted, loadRound]);
 
   // ── Clock ────────────────────────────────────────────────
   useEffect(() => {
@@ -196,9 +217,36 @@ export function GamePlayer({ mode, region, sessionId: presetSession, onRoundJudg
     }
   };
 
-  const requestReview = async () => {
+  useEffect(() => {
+    if (!sessionId || !roundNumber || !canSuggest || dismissed === suggestionKey) return;
+    const controller = new AbortController();
+    const cache = suggestionCache.current;
+    const timer = setTimeout(async () => {
+      try {
+        const data = cache.get(suggestionKey) ?? await post<SuggestResponse>(`/api/game/${sessionId}/suggest`,
+          { round: roundNumber, input: normalized }, controller.signal);
+        if (controller.signal.aborted) return;
+        cache.delete(suggestionKey);
+        cache.set(suggestionKey, data);
+        if (cache.size > 32) cache.delete(cache.keys().next().value!);
+        setSuggestionResult({ key: suggestionKey, data });
+      } catch {
+        // Suggestions are optional while answering.
+      }
+    }, 220);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [sessionId, roundNumber, canSuggest, dismissed, suggestionKey, normalized]);
+
+  const acceptSuggestion = (name: string) => {
+    setDismissed(JSON.stringify([sessionId, roundNumber, normalize(name)]));
+    setHighlighted(-1);
+    setAnswer(name);
+    inputRef.current?.focus();
+  };
+
+  const requestReview = async (playerEvidence: { text?: string; url?: string }) => {
     if (!game || !round) throw new Error("No judged round to review");
-    await post("/api/review-request", { sessionId: game.sessionId, round: round.round, answer });
+    await post("/api/review-request", { sessionId: game.sessionId, round: round.round, answer, playerEvidence });
   };
 
   const retry = async () => {
@@ -247,6 +295,7 @@ export function GamePlayer({ mode, region, sessionId: presetSession, onRoundJudg
       <div className="pt-6">
         <div className="flex items-end justify-between text-[0.8rem] text-burgundy">
           <span className="tracking-[0.08em]">
+            {learning && <span className="mr-3 eyebrow">Learning mode</span>}
             Round {round?.round ?? 1} of {total}
             {game?.challengeNumber ? <span className="ml-3 text-ink-muted">Daily No. {game.challengeNumber}</span> : null}
             {game && !game.ranked && mode === "daily" ? <span className="ml-3 italic text-ink-muted">unranked replay</span> : null}
@@ -272,7 +321,7 @@ export function GamePlayer({ mode, region, sessionId: presetSession, onRoundJudg
         {q ? (
           <div key={q.id} className="fade-up">
             <p className="mt-5 eyebrow">
-              {q.kind === "appellation" ? [q.subregion, q.regionName].filter(Boolean).join(" · ") : "France"}
+              {q.kind === "appellation" ? [q.subregion, q.regionName].filter(Boolean).join(" · ") : q.country}
               <span className="mx-2 text-gold">·</span>
               {q.roundLabel}
             </p>
@@ -286,11 +335,11 @@ export function GamePlayer({ mode, region, sessionId: presetSession, onRoundJudg
           <div className="mt-8 h-28 w-56 animate-pulse rounded-sm bg-parchment/70" />
         )}
 
-        {q && (
-          <div className="mt-5 w-40 sm:w-48 opacity-90">
+        {q && (q.country === "France" ? (
+          <div className="mt-5 w-40 opacity-90 sm:w-48">
             <FranceMap points={[{ id: q.id, label: q.name, lat: q.lat, lon: q.lon, kind: q.kind }]} highlightId={q.id} />
           </div>
-        )}
+        ) : q.kind === "appellation" && <p className="eyebrow mt-4">{q.country}</p>)}
       </section>
 
       {/* Answer form */}
@@ -307,7 +356,32 @@ export function GamePlayer({ mode, region, sessionId: presetSession, onRoundJudg
             id="answer"
             ref={inputRef}
             value={answer}
-            onChange={(e) => setAnswer(e.target.value)}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={suggestions.length > 0}
+            aria-controls={suggestions.length ? listId : undefined}
+            aria-activedescendant={suggestions[highlighted] ? `${listId}-${highlighted}` : undefined}
+            onChange={event => {
+              setAnswer(event.target.value);
+              setHighlighted(-1);
+              setDismissed("");
+            }}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Escape" && panel) {
+                event.preventDefault();
+                setDismissed(suggestionKey);
+                setHighlighted(-1);
+              } else if (suggestions.length && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+                event.preventDefault();
+                const step = event.key === "ArrowDown" ? 1 : -1;
+                setHighlighted(i => i < 0 && step < 0 ? suggestions.length - 1
+                  : (i + step + suggestions.length) % suggestions.length);
+              } else if (!event.shiftKey && (event.key === "Tab" || event.key === "Enter") && suggestions[highlighted]) {
+                event.preventDefault();
+                acceptSuggestion(suggestions[highlighted]);
+              }
+            }}
             disabled={!inputEnabled}
             autoComplete="off"
             autoCorrect="off"
@@ -318,6 +392,22 @@ export function GamePlayer({ mode, region, sessionId: presetSession, onRoundJudg
             placeholder={phase === "read" ? "Read the appellation…" : "Enter producer name…"}
             className="w-full rounded-sm border border-gold/60 bg-white/70 px-5 py-4 text-lg text-charcoal placeholder:text-ink-muted/60 focus:border-burgundy focus:outline-none disabled:opacity-60"
           />
+          {(suggestions.length > 0 || panel?.hint) && (
+            <div className="producer-suggestions mt-1 rounded-[2px] border border-gold/60 bg-ivory px-4 py-2">
+              {panel?.hint && <p role="status" className="text-sm text-ink-muted">{panel.hint}</p>}
+              {suggestions.length > 0 && <>
+                <p id={`${listId}-label`} className="eyebrow">Did you mean?</p>
+                <ul role="listbox" id={listId} aria-labelledby={`${listId}-label`}>
+                  {suggestions.map((name, i) => <li key={i} id={`${listId}-${i}`} role="option"
+                    aria-selected={highlighted === i} onMouseDown={event => event.preventDefault()}
+                    onClick={() => acceptSuggestion(name)}
+                    className="cursor-pointer px-2 py-1 font-display text-xl text-burgundy hover:bg-parchment aria-selected:bg-parchment">
+                    {name}
+                  </li>)}
+                </ul>
+              </>}
+            </div>
+          )}
           <button
             type="submit"
             disabled={!inputEnabled || !answer.trim()}
@@ -363,20 +453,21 @@ function Reveal({
   r: AnswerResponse;
   onNext: () => void;
   canAdvance: boolean;
-  onReview: () => Promise<void>;
+  onReview: (evidence: { text?: string; url?: string }) => Promise<void>;
 }) {
   const correct = r.outcome === "correct";
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewSent, setReviewSent] = useState(false);
   const [reviewPending, setReviewPending] = useState(false);
   const [reviewError, setReviewError] = useState("");
   const nextRef = useRef<HTMLButtonElement>(null);
   useEffect(() => nextRef.current?.focus(), []);
 
-  async function sendReview() {
+  async function sendReview(evidence: { text?: string; url?: string }) {
     setReviewPending(true);
     setReviewError("");
     try {
-      await onReview();
+      await onReview(evidence);
       setReviewSent(true);
     } catch {
       setReviewError("Your review request could not be sent. Please try again.");
@@ -425,7 +516,7 @@ function Reveal({
           {correct && (
             <p className="mt-3 text-[0.8rem] text-ink-muted">
               {r.basis === "measured" && r.sharePct != null ? (
-                <>Named by <strong className="text-charcoal">{r.sharePct.toFixed(1)}%</strong> of players ({r.sampleSize} correct answers).</>
+                <>Smoothed pick share <strong className="text-charcoal">{r.sharePct.toFixed(1)}%</strong> ({r.sampleSize} correct answers).</>
               ) : (
                 <>Estimated rarity. Not enough player answers yet to measure it.</>
               )}
@@ -434,16 +525,28 @@ function Reveal({
           )}
 
           {r.canRequestReview && (
-            <p className="mt-3 text-[0.82rem]">
+            <div className="mt-3 text-[0.82rem]">
               {reviewSent ? (
                 <span className="italic text-forest">Thank you. Your answer has been sent for review.</span>
+              ) : reviewOpen ? (
+                <form className="grid gap-2" onSubmit={event => {
+                  event.preventDefault();
+                  const fields = new FormData(event.currentTarget);
+                  void sendReview({ text: String(fields.get("text")).trim(), url: String(fields.get("url")).trim() });
+                }}>
+                  <label>Evidence (optional)<textarea name="text" maxLength={500}
+                    className="block w-full rounded-[2px] border border-gold/60 p-2" /></label>
+                  <label>Evidence URL (optional)<input name="url" type="url" maxLength={2000}
+                    className="block w-full rounded-[2px] border border-gold/60 p-2" /></label>
+                  <button disabled={reviewPending} className="justify-self-start text-burgundy underline">Send review request</button>
+                </form>
               ) : (
-                <button onClick={sendReview} disabled={reviewPending} className="text-burgundy underline decoration-gold underline-offset-2">
-                  Believe this is a genuine producer? Request a review
+                <button onClick={() => setReviewOpen(true)} disabled={reviewPending} className="text-burgundy underline decoration-gold underline-offset-2">
+                  Request a review
                 </button>
               )}
               {reviewError && <span role="alert" className="block text-burgundy">{reviewError}</span>}
-            </p>
+            </div>
           )}
         </div>
       </div>

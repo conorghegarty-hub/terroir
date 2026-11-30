@@ -8,6 +8,7 @@ import { buildSnapshot } from "./rarity";
 import type { StoreState } from "./store/types";
 
 export type Mode = "daily" | "practice" | "regional" | "expert" | "room";
+export const DAILY_COUNTRIES = ["France"];
 export const STANDARD_TIME_LIMIT_SEC = 25;
 export interface Challenge {
   id: string;
@@ -106,7 +107,7 @@ export function generateDaily(date: string, state: StoreState, secret = readEnv(
     || shiftDate(date, 0) !== date) throw new Error("Invalid challenge date");
   return state.challenges.find(challenge => challenge.date === date) ?? {
     id: `daily:${date}`, mode: "daily", date, number: challengeNumber(date), timeLimitSec: STANDARD_TIME_LIMIT_SEC,
-    questions: dailyQuestions(state, date, playableQuestions(loadCatalog(state)), secret),
+    questions: dailyQuestions(state, date, playableQuestions(loadCatalog(state)).filter(question => DAILY_COUNTRIES.includes(question.country)), secret),
   };
 }
 

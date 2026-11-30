@@ -1,10 +1,11 @@
 import "server-only";
 import { randomInt, randomUUID } from "node:crypto";
 import type { AnswerOutcome, AnswerResponse, GameMode, RoomState, RoundResponse } from "@/lib/api-types";
+import { suggest, allowSuggestions } from "./suggestions";
 import { parisDateKey } from "./challenges";
 import { REGIONS } from "./data/appellations";
 import { GameService, takeToken, totalScore } from "./game";
-import { body, HttpError, ipAddress, json, nameFrom, withPlayer } from "./http";
+import { body, evidenceUrl, HttpError, ipAddress, json, nameFrom, withPlayer } from "./http";
 import { activeCompetitive, atlas, findSession, gameResults, leaderboard, playerResponse,
   publicQuestion, responseMs, reveal, startResponse, stats } from "./public-api";
 
@@ -23,12 +24,12 @@ function gameError(error: unknown): never {
 }
 
 export const startGame = (request: Request) => withPlayer(request, async (store, id) => {
-  const { mode, region, roomCode } = await body(request);
+  const { mode, region, roomCode, assisted } = await body(request);
   const match = REGIONS.find(item => item.id === region);
   if (!modes.includes(mode as GameMode) || (mode === "regional" && !match)
     || (mode === "room" && typeof roomCode !== "string")) throw new HttpError(400, "Invalid game mode or region");
   const session = await new GameService(store).start(id, mode as GameMode, {
-    region: match?.id, roomCode: typeof roomCode === "string" ? roomCode.toUpperCase() : undefined,
+    assisted: assisted === true, region: match?.id, roomCode: typeof roomCode === "string" ? roomCode.toUpperCase() : undefined,
   }).catch(gameError);
   return json(startResponse(session, session.resumed));
 });
@@ -55,6 +56,23 @@ export const serveRound = (request: Request, { params }: IdContext) => withPlaye
   return json(response);
 });
 
+export const suggestProducer = (request: Request, { params }: IdContext) => withPlayer(request, async (store, player) => {
+  const { round, input } = await body(request);
+  if (typeof round !== "number" || !Number.isInteger(round) || round < 1 || round > 7
+    || typeof input !== "string" || input.length > 200) throw new HttpError(400, "Invalid suggestion request");
+  const state = await store.read();
+  const session = findSession(state, (await params).id, player);
+  const now = Date.now();
+  const current = session.rounds.findIndex(item => !item.result);
+  const active = session.rounds[current];
+  if (session.finishedAt !== undefined || !active || current !== round - 1 || active.openAt === undefined
+    || active.deadline === undefined || now < active.openAt || now >= active.deadline - 1_500 || active.pending) {
+    throw new HttpError(409, "Round is closed");
+  }
+  if (!allowSuggestions(player, ipAddress(request), now)) throw new HttpError(429, "Too many requests");
+  return json(suggest(state, session, input));
+});
+
 const messages: Record<AnswerOutcome, string> = {
   correct: "Correct.", wrong_appellation: "This producer does not make wine under this question’s scope.",
   unrecognised: "We could not recognise that producer.", duplicate: "Already named this game",
@@ -79,7 +97,7 @@ export const judgeAnswer = (request: Request, { params }: IdContext) => withPlay
   const response: AnswerResponse = { outcome: result.outcome, message: messages[result.outcome],
     points: result.points, totalScore: result.totalScore, finished: result.finished,
     ...(result.outcome === "ambiguous" && "candidates" in result ? { candidates: result.candidates } : {}),
-    ...(result.outcome === "unrecognised" ? { canRequestReview: true } : {}),
+    ...(["unrecognised", "wrong_appellation"].includes(result.outcome) ? { canRequestReview: true } : {}),
     ...(judged?.producer ? { producer: reveal(judged.producer) } : {}),
     ...(judged?.tier && judged.name ? { tier: { level: judged.tier, name: judged.name, points: judged.points },
       basis: judged.basis, sharePct: judged.basis === "measured" ? judged.sharePct : undefined,
@@ -94,11 +112,19 @@ export const results = (request: Request, { params }: IdContext) => withPlayer(r
 });
 
 export const reviewRequest = (request: Request) => withPlayer(request, async (store, player) => {
-  const { sessionId, round, answer, note } = await body(request);
+  const { sessionId, round, answer, note, playerEvidence } = await body(request);
   if (typeof sessionId !== "string" || typeof round !== "number" || !Number.isInteger(round)
     || round < 1 || round > 7 || typeof answer !== "string" || answer.length > 512
-    || (note !== undefined && (typeof note !== "string" || note.length > 1_000))) throw new HttpError(400, "Invalid review request");
-  const review = await new GameService(store).requestReview(sessionId, player, round, note).catch(gameError);
+    || (note !== undefined && (typeof note !== "string" || note.length > 500))) throw new HttpError(400, "Invalid review request");
+  if (playerEvidence !== undefined && (!playerEvidence || typeof playerEvidence !== "object" || Array.isArray(playerEvidence))) {
+    throw new HttpError(400, "Invalid evidence");
+  }
+  const evidence = playerEvidence as { text?: unknown; url?: unknown } | undefined;
+  const text = evidence?.text ?? note;
+  if (text !== undefined && (typeof text !== "string" || text.length > 500)) throw new HttpError(400, "Invalid evidence text");
+  const url = evidence?.url ? evidenceUrl(evidence.url) : undefined;
+  const review = await new GameService(store).requestReview(sessionId, player, round,
+    text || url ? { text: text?.trim(), url } : undefined).catch(gameError);
   return json({ id: review.id }, 201);
 });
 

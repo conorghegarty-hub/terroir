@@ -1,5 +1,6 @@
 import "server-only";
 import { loadCatalog, type Producer, type Tier } from "./catalog";
+import { eligibleProducers, getQuestion } from "./questions";
 import type { StoreState } from "./store/types";
 
 export const MEASURED_MIN_SAMPLES = 50;
@@ -42,19 +43,27 @@ export function scoreProducer(producer: Producer, snapshot: RaritySnapshot, dail
     ...(snapshot.basis === "measured" ? { sharePct: share * 100 } : {}) };
 }
 
+const priorShares = { 1: 0.25, 2: 0.12, 3: 0.05, 4: 0.02, 5: 0.005 };
+
+export function smoothedShare(picks: number, samples: number, tier: Tier) {
+  return (picks + 20 * priorShares[tier]) / (samples + 20);
+}
+
 export function buildSnapshot(state: StoreState, questionId: string, takenAt: number, before = takenAt): RaritySnapshot {
   const flagged = new Set(state.flags.filter(flag => flag.status !== "cleared").map(flag => flag.sessionId));
+  const assisted = new Set(state.sessions.filter(session => session.assisted).map(session => session.id));
   const counts = new Map<string, number>();
   let sampleSize = 0;
   for (const submission of state.submissions) {
     if (submission.questionId !== questionId || submission.outcome !== "correct" || !submission.producerId
-      || submission.answeredAt >= before || flagged.has(submission.sessionId)) continue;
+      || submission.answeredAt >= before || (flagged.has(submission.sessionId) || assisted.has(submission.sessionId))) continue;
     counts.set(submission.producerId, (counts.get(submission.producerId) ?? 0) + 1);
     sampleSize++;
   }
   const basis = sampleSize >= MEASURED_MIN_SAMPLES ? "measured" : "estimated";
   return { questionId, sampleSize, takenAt: new Date(takenAt).toISOString(), basis,
-    shares: Object.fromEntries([...counts].map(([id, count]) => [id, count / sampleSize])) };
+    shares: basis === "measured" ? Object.fromEntries(eligibleProducers(getQuestion(questionId), loadCatalog(state))
+      .map(producer => [producer.id, smoothedShare(counts.get(producer.id) ?? 0, sampleSize, producer.estimatedTier)])) : {} };
 }
 
 export function latestSnapshot(state: StoreState, questionId: string, now: number): RaritySnapshot {

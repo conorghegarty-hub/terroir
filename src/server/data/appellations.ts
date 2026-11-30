@@ -13,12 +13,23 @@ import "server-only";
 export type RegionId =
   | "bordeaux" | "burgundy" | "champagne" | "loire" | "northern-rhone" | "southern-rhone"
   | "alsace" | "jura" | "savoie" | "provence" | "beaujolais" | "languedoc"
-  | "roussillon" | "south-west" | "corsica";
+  | "roussillon" | "south-west" | "corsica"
+  // International
+  | "piedmont" | "tuscany" | "rioja" | "ribera-del-duero" | "priorat" | "northwest-spain"
+  | "mosel" | "rheinhessen-nahe" | "rheingau-pfalz" | "lower-austria" | "douro"
+  | "california" | "oregon" | "south-australia" | "western-australia-victoria" | "new-zealand"
+  | "mendoza" | "south-africa";
+
+export type Country =
+  | "France" | "Italy" | "Spain" | "Germany" | "Austria" | "Portugal" | "United States"
+  | "Australia" | "New Zealand" | "Argentina" | "South Africa";
 
 export interface Region {
   id: RegionId;
   name: string;          // English display name
-  frenchName: string;    // French display name
+  frenchName: string;    // Local-language display name
+  /** Defaults to France when omitted. */
+  country?: Country;
   lat: number;
   lon: number;
   /** Difficulty (1–7) when the whole region is used as a question. */
@@ -59,6 +70,25 @@ export const REGIONS: Region[] = [
   { id: "roussillon", name: "Roussillon", frenchName: "Roussillon", lat: 42.6, lon: 2.8, questionDifficulty: 4 },
   { id: "savoie", name: "Savoie", frenchName: "Savoie", lat: 45.55, lon: 5.95, questionDifficulty: 4 },
   { id: "corsica", name: "Corsica", frenchName: "Corse", lat: 42.15, lon: 9.1, questionDifficulty: 5 },
+  // ── International (lat/lon approximate; the atlas map only draws France) ──
+  { id: "piedmont", name: "Piedmont", frenchName: "Piemonte", country: "Italy", lat: 44.7, lon: 8.0, questionDifficulty: 2 },
+  { id: "tuscany", name: "Tuscany", frenchName: "Toscana", country: "Italy", lat: 43.4, lon: 11.2, questionDifficulty: 2 },
+  { id: "rioja", name: "Rioja", frenchName: "Rioja", country: "Spain", lat: 42.5, lon: -2.6, questionDifficulty: 2 },
+  { id: "ribera-del-duero", name: "Ribera del Duero", frenchName: "Ribera del Duero", country: "Spain", lat: 41.65, lon: -4.0, questionDifficulty: 3 },
+  { id: "priorat", name: "Catalonia", frenchName: "Catalunya", country: "Spain", lat: 41.2, lon: 0.8, questionDifficulty: 4 },
+  { id: "northwest-spain", name: "Northwest Spain", frenchName: "Galicia y Bierzo", country: "Spain", lat: 42.5, lon: -7.5, questionDifficulty: 4 },
+  { id: "mosel", name: "Mosel", frenchName: "Mosel", country: "Germany", lat: 49.9, lon: 7.0, questionDifficulty: 3 },
+  { id: "rheinhessen-nahe", name: "Rheinhessen & Nahe", frenchName: "Rheinhessen & Nahe", country: "Germany", lat: 49.85, lon: 8.0, questionDifficulty: 4 },
+  { id: "rheingau-pfalz", name: "Rheingau & Pfalz", frenchName: "Rheingau & Pfalz", country: "Germany", lat: 49.7, lon: 8.1, questionDifficulty: 4 },
+  { id: "lower-austria", name: "Lower Austria", frenchName: "Niederösterreich", country: "Austria", lat: 48.4, lon: 15.6, questionDifficulty: 4 },
+  { id: "douro", name: "Douro", frenchName: "Douro", country: "Portugal", lat: 41.16, lon: -7.6, questionDifficulty: 3 },
+  { id: "california", name: "California", frenchName: "California", country: "United States", lat: 38.4, lon: -122.4, questionDifficulty: 2 },
+  { id: "oregon", name: "Oregon", frenchName: "Oregon", country: "United States", lat: 45.2, lon: -123.1, questionDifficulty: 5 },
+  { id: "south-australia", name: "South Australia", frenchName: "South Australia", country: "Australia", lat: -34.5, lon: 138.9, questionDifficulty: 3 },
+  { id: "western-australia-victoria", name: "Western Australia & Victoria", frenchName: "WA & Victoria", country: "Australia", lat: -33.9, lon: 115.1, questionDifficulty: 5 },
+  { id: "new-zealand", name: "New Zealand", frenchName: "Aotearoa", country: "New Zealand", lat: -41.3, lon: 174.0, questionDifficulty: 4 },
+  { id: "mendoza", name: "Mendoza", frenchName: "Mendoza", country: "Argentina", lat: -33.0, lon: -68.8, questionDifficulty: 5 },
+  { id: "south-africa", name: "South Africa", frenchName: "Cape Winelands", country: "South Africa", lat: -33.9, lon: 18.9, questionDifficulty: 4 },
 ];
 
 const BURG_SCOPE = "Village, premier cru or grand cru wines from this commune.";
@@ -154,4 +184,50 @@ export const APPELLATIONS: Appellation[] = [
   // ── Corsica ──────────────────────────────────────────────
   { id: "patrimonio", name: "Patrimonio", region: "corsica", lat: 42.7, lon: 9.36, difficulty: 7 },
   { id: "ajaccio", name: "Ajaccio", region: "corsica", lat: 41.93, lon: 8.74, difficulty: 7 },
+
+  // ── France additions ─────────────────────────────────────
+  { id: "saumur", name: "Saumur", region: "loire", subregion: "Anjou-Saumur", lat: 47.26, lon: -0.08, difficulty: 6 },
+
+  // ── Italy ────────────────────────────────────────────────
+  { id: "barolo", name: "Barolo", region: "piedmont", subregion: "Langhe", lat: 44.61, lon: 7.94, difficulty: 3 },
+  { id: "barbaresco", name: "Barbaresco", region: "piedmont", subregion: "Langhe", lat: 44.72, lon: 8.08, difficulty: 4 },
+  { id: "brunello-di-montalcino", name: "Brunello di Montalcino", region: "tuscany", lat: 43.06, lon: 11.49, difficulty: 3 },
+  { id: "chianti-classico", name: "Chianti Classico", region: "tuscany", lat: 43.5, lon: 11.3, difficulty: 4 },
+  { id: "bolgheri", name: "Bolgheri", region: "tuscany", subregion: "Tuscan Coast", lat: 43.23, lon: 10.61, difficulty: 4, scope: "Bolgheri DOC, including Bolgheri Sassicaia." },
+  // ── Spain ────────────────────────────────────────────────
+  { id: "rioja-doca", name: "Rioja", region: "rioja", lat: 42.5, lon: -2.6, difficulty: 3, scope: "Rioja DOCa." },
+  { id: "ribera-del-duero-do", name: "Ribera del Duero", region: "ribera-del-duero", lat: 41.65, lon: -4.0, difficulty: 4 },
+  { id: "priorat-doq", name: "Priorat", region: "priorat", lat: 41.2, lon: 0.8, difficulty: 5 },
+  { id: "bierzo", name: "Bierzo", region: "northwest-spain", lat: 42.6, lon: -6.7, difficulty: 6 },
+  { id: "rias-baixas", name: "Rías Baixas", region: "northwest-spain", lat: 42.4, lon: -8.7, difficulty: 6 },
+  // ── Germany ──────────────────────────────────────────────
+  { id: "mosel-anbaugebiet", name: "Mosel", region: "mosel", lat: 49.9, lon: 7.0, difficulty: 4, scope: "Mosel, Saar and Ruwer." },
+  { id: "rheinhessen", name: "Rheinhessen", region: "rheinhessen-nahe", lat: 49.8, lon: 8.2, difficulty: 5 },
+  { id: "nahe", name: "Nahe", region: "rheinhessen-nahe", lat: 49.8, lon: 7.8, difficulty: 6 },
+  { id: "rheingau", name: "Rheingau", region: "rheingau-pfalz", lat: 50.0, lon: 8.0, difficulty: 5 },
+  { id: "pfalz", name: "Pfalz", region: "rheingau-pfalz", lat: 49.3, lon: 8.15, difficulty: 5 },
+  // ── Austria ──────────────────────────────────────────────
+  { id: "wachau", name: "Wachau", region: "lower-austria", lat: 48.37, lon: 15.42, difficulty: 5 },
+  { id: "kamptal", name: "Kamptal", region: "lower-austria", lat: 48.48, lon: 15.67, difficulty: 6 },
+  { id: "kremstal", name: "Kremstal", region: "lower-austria", lat: 48.41, lon: 15.6, difficulty: 7 },
+  // ── Portugal ─────────────────────────────────────────────
+  { id: "porto", name: "Port", region: "douro", lat: 41.16, lon: -7.6, difficulty: 3, scope: "Port wine (Porto DOC)." },
+  { id: "douro-doc", name: "Douro", region: "douro", lat: 41.16, lon: -7.55, difficulty: 5, scope: "Douro DOC still wines." },
+  // ── United States ────────────────────────────────────────
+  { id: "napa-valley", name: "Napa Valley", region: "california", lat: 38.5, lon: -122.4, difficulty: 3 },
+  { id: "sonoma", name: "Sonoma County", region: "california", lat: 38.5, lon: -122.85, difficulty: 5, scope: "Sonoma County AVAs, including Sonoma Coast and Russian River Valley." },
+  { id: "willamette-valley", name: "Willamette Valley", region: "oregon", lat: 45.2, lon: -123.1, difficulty: 5 },
+  // ── Australia ────────────────────────────────────────────
+  { id: "barossa", name: "Barossa", region: "south-australia", lat: -34.53, lon: 138.95, difficulty: 4, scope: "Barossa Valley and Eden Valley." },
+  { id: "mclaren-vale", name: "McLaren Vale", region: "south-australia", lat: -35.22, lon: 138.55, difficulty: 6 },
+  { id: "margaret-river", name: "Margaret River", region: "western-australia-victoria", lat: -33.95, lon: 115.07, difficulty: 6 },
+  { id: "yarra-valley", name: "Yarra Valley", region: "western-australia-victoria", lat: -37.7, lon: 145.5, difficulty: 6 },
+  // ── New Zealand ──────────────────────────────────────────
+  { id: "central-otago", name: "Central Otago", region: "new-zealand", lat: -45.0, lon: 169.2, difficulty: 6 },
+  { id: "marlborough", name: "Marlborough", region: "new-zealand", lat: -41.5, lon: 173.9, difficulty: 5 },
+  { id: "martinborough", name: "Martinborough", region: "new-zealand", lat: -41.2, lon: 175.45, difficulty: 7, scope: "Martinborough / Wairarapa." },
+  // ── Argentina / South Africa ─────────────────────────────
+  { id: "mendoza-gi", name: "Mendoza", region: "mendoza", lat: -33.0, lon: -68.8, difficulty: 5, scope: "Mendoza, including Luján de Cuyo and the Uco Valley." },
+  { id: "swartland", name: "Swartland", region: "south-africa", lat: -33.35, lon: 18.7, difficulty: 6 },
+  { id: "stellenbosch", name: "Stellenbosch", region: "south-africa", lat: -33.93, lon: 18.86, difficulty: 6 },
 ];

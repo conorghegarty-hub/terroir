@@ -79,3 +79,14 @@ export function nameFrom(value: unknown): string | null {
   return name || null;
 }
 
+
+export function evidenceUrl(value: unknown): string {
+  if (typeof value !== "string" || value.length > 2_000) throw new HttpError(400, "Invalid URL");
+  try {
+    const url = new URL(value.trim());
+    if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password) return url.href;
+  } catch {
+    // Invalid URL syntax.
+  }
+  throw new HttpError(400, "Invalid URL");
+}

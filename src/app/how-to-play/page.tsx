@@ -20,7 +20,7 @@ export default function HowToPlay() {
           then <strong className="font-semibold">twenty-five seconds</strong> to type the name of a genuine producer who makes wine under that appellation.
         </p>
         <p>
-          There is no multiple choice and there are no suggestions: the answer must come from your own knowledge. Accents,
+          Type a producer from memory. Learning mode in Practice can suggest names as you type. Accents,
           capital letters, hyphens and common prefixes such as <em>Domaine</em>, <em>Château</em> or <em>Maison</em> do not matter, and small
           spelling slips are forgiven. If your answer could mean more than one estate, you will be asked which one you meant.
         </p>

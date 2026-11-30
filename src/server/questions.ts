@@ -10,6 +10,7 @@ export const ROUND_LABELS = [
 export interface Question {
   id: string;
   kind: "region" | "appellation";
+  country: string;
   region: RegionId;
   appellationName: string;
   regionName: string;
@@ -21,17 +22,18 @@ export interface Question {
 }
 
 const regionNames = new Map(REGIONS.map(region => [region.id, region.name]));
+const countries = new Map(REGIONS.map(region => [region.id, region.country ?? "France"]));
 const appRegions = new Map(APPELLATIONS.map(app => [app.id, app.region]));
 
 export const QUESTIONS: Question[] = [
   ...REGIONS.map(region => ({
     ...region, id: `region:${region.id}`, kind: "region" as const,
-    region: region.id, appellationName: region.name, regionName: region.name,
+    country: countries.get(region.id)!, region: region.id, appellationName: region.name, regionName: region.name,
     difficulty: region.questionDifficulty,
   })),
   ...APPELLATIONS.map(app => ({
     ...app, id: `app:${app.id}`, kind: "appellation" as const,
-    appellationName: app.name, regionName: regionNames.get(app.region)!,
+    country: countries.get(app.region)!, appellationName: app.name, regionName: regionNames.get(app.region)!,
   })),
 ];
 const byId = new Map(QUESTIONS.map(question => [question.id, question]));
@@ -43,11 +45,13 @@ export function getQuestion(id: string): Question {
 }
 
 export function isEligible(producer: Producer, question: Question): boolean {
+  if (producer.pending) return false;
+  const apps = producer.relationships.filter(item => item.status !== "disputed");
   if (question.kind === "region") {
     return producer.regionsOther.includes(question.region)
-      || producer.appellations.some(id => appRegions.get(id) === question.region);
+      || apps.some(item => appRegions.get(item.appellationId) === question.region);
   }
-  return producer.appellations.includes(question.id.slice(4));
+  return apps.some(item => item.appellationId === question.id.slice(4));
 }
 
 export function eligibleProducers(question: Question, catalog = loadCatalog()): Producer[] {

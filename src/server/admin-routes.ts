@@ -1,12 +1,12 @@
 import "server-only";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { loadCatalog, type ProducerFields, type Tier } from "./catalog";
-import { generateDaily, parisDateKey, shiftDate } from "./challenges";
+import { loadCatalog, type ProducerFields, type Relationship, type Tier } from "./catalog";
+import { DAILY_COUNTRIES, generateDaily, parisDateKey, shiftDate } from "./challenges";
 import { APPELLATIONS, REGIONS, type RegionId } from "./data/appellations";
 import { resolveReview, saveCatalogOverlay } from "./editorial";
 import { readEnv } from "./env";
 import { takeToken } from "./game";
-import { body, cookie, handleError, HttpError, ipAddress, json, sameOrigin, setCookie } from "./http";
+import { body, cookie, evidenceUrl, handleError, HttpError, ipAddress, json, sameOrigin, setCookie } from "./http";
 import { normalize } from "./matcher";
 import { assertDate } from "./player-routes";
 import { TYPE_LABELS } from "./public-api";
@@ -75,7 +75,8 @@ export const adminData = (request: Request, { params }: Context) => asAdmin(requ
       const query = normalize(new URL(request.url).searchParams.get("q") ?? "");
       const producers = catalog.filter(item => !query || [item.name, item.commune, ...item.aliases]
         .some(value => normalize(value).includes(query))).sort((a, b) => a.name.localeCompare(b.name, "fr"));
-      return json({ producers: producers.slice(0, 100), total: producers.length });
+      return json({ producers: producers.filter(item => !item.pending).slice(0, 100),
+        pending: producers.filter(item => item.pending), total: producers.length });
     }
     case "review":
       return json({ requests: state.reviewRequests.map(item => ({ ...item,
@@ -85,7 +86,7 @@ export const adminData = (request: Request, { params }: Context) => asAdmin(requ
       return json({ days: Array.from({ length: 7 }, (_, index) => {
         const date = shiftDate(today, index);
         return { ...generateDaily(date, state), frozen: state.challenges.some(item => item.date === date) };
-      }), choices: playableQuestions(catalog).map(({ id, appellationName, difficulty }) => ({ id, appellationName, difficulty })) });
+      }), choices: playableQuestions(catalog).filter(item => DAILY_COUNTRIES.includes(item.country)).map(({ id, appellationName, difficulty }) => ({ id, appellationName, difficulty })) });
     }
     case "rarity": {
       const names = new Map(catalog.map(item => [item.id, item.name]));
@@ -97,7 +98,8 @@ export const adminData = (request: Request, { params }: Context) => asAdmin(requ
       }) });
     }
     case "coverage":
-      return json({ rows: QUESTIONS.map(question => {
+      // A loaded catalog has zero duplicates: loadCatalog rejects collisions.
+      return json({ duplicateCount: 0, rows: QUESTIONS.map(question => {
         const count = eligibleProducers(question, catalog).length;
         const threshold = question.difficulty <= 3 ? 12 : 6;
         return { id: question.id, name: question.appellationName, kind: question.kind, count, threshold };
@@ -141,27 +143,40 @@ function producerFields(value: unknown): ProducerFields {
   if (date) assertDate(date);
   const appellations = list(fields.appellations);
   const regionsOther = list(fields.regionsOther) as RegionId[];
-  if ((!appellations.length && !regionsOther.length)
+  const pending = fields.pending === true;
+  if ((!pending && !appellations.length && !regionsOther.length)
     || appellations.some(id => !APPELLATIONS.some(item => item.id === id))
     || regionsOther.some(id => !REGIONS.some(item => item.id === id))) throw new HttpError(400, "Invalid appellation or region ID");
   return { name: required(fields.name, "name"), commune: required(fields.commune, "commune"),
     aliases: list(fields.aliases), appellations, regionsOther, type: type as ProducerFields["type"],
+    pending, officialWebsite: fields.officialWebsite ? evidenceUrl(fields.officialWebsite) : null,
     estimatedTier: estimatedTier as Tier,
     verification: { status, sourceUrl: source, verifiedAt: date, note: note ? required(note, "note", 2_000) : "" } };
 }
 
 const producerId = (name: string) => `${normalize(name).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "producer"}-${randomUUID()}`;
 
+function relationshipFields(input: Record<string, unknown>): Relationship {
+  const appellationId = required(input.appellationId, "appellation ID");
+  if (!APPELLATIONS.some(item => item.id === appellationId)) throw new HttpError(400, "Invalid appellation ID");
+  const { status, sourceUrls } = input;
+  if (status !== "editorial" && status !== "verified" && status !== "disputed") throw new HttpError(400, "Invalid relationship status");
+  if (!Array.isArray(sourceUrls) || sourceUrls.length > 20) throw new HttpError(400, "Invalid source URLs");
+  const sources = [...new Set(sourceUrls.map(evidenceUrl))];
+  if (status === "verified" && !sources.length) throw new HttpError(400, "Verified relationships need a source URL");
+  return { appellationId, status, sourceUrls: sources, verifiedAt: status === "verified" ? new Date().toISOString() : null };
+}
+
 async function mutate(store: Store, section: string, input: Record<string, unknown>) {
   if (section === "producers") {
     const { action } = input;
     if (action === "add") {
       const producer = producerFields(input.producer);
-      if (producer.verification.status !== "verified") throw new HttpError(400, "New producers must be verified");
       const id = producerId(producer.name);
       return saveCatalogOverlay(store, { kind: "add", id, producer });
     }
     const id = required(input.id, "producer ID");
+    if (action === "relationship") return saveCatalogOverlay(store, { kind: "relationship", id, relationship: relationshipFields(input) });
     if (action === "edit") return saveCatalogOverlay(store, { kind: "edit", id, changes: producerFields(input.producer) });
     if (action === "merge") return saveCatalogOverlay(store, { kind: "merge", id, into: required(input.into, "target ID") });
     if (action === "delete") return saveCatalogOverlay(store, { kind: "delete", id });
@@ -169,10 +184,13 @@ async function mutate(store: Store, section: string, input: Record<string, unkno
   if (section === "review") {
     const id = required(input.id, "review ID");
     if (input.action === "reject") return resolveReview(store, id, "reject");
+    if (input.action === "relationship") return resolveReview(store, id, {
+      producerId: required(input.producerId, "producer ID"), relationship: relationshipFields(input),
+    });
     if (input.action === "accept") {
       if (input.producer) {
         const producer = producerFields(input.producer);
-        if (producer.verification.status !== "verified") throw new HttpError(400, "New producers must be verified");
+        if (producer.verification.status !== "editorial") throw new HttpError(400, "Review additions start as editorial or pending");
         const idForProducer = producerId(producer.name);
         return resolveReview(store, id, { producerId: idForProducer, addition: { kind: "add", id: idForProducer, producer } });
       }
@@ -186,7 +204,7 @@ async function mutate(store: Store, section: string, input: Record<string, unkno
     if (date < parisDateKey() || questions.length !== 7) throw new HttpError(400, "Choose seven distinct questions for today or a future date");
     return store.transaction(state => {
       if (state.challenges.some(item => item.date === date)) throw new HttpError(409, "This challenge is already frozen");
-      const playable = new Set(playableQuestions(loadCatalog(state)).map(item => item.id));
+      const playable = new Set(playableQuestions(loadCatalog(state)).filter(item => DAILY_COUNTRIES.includes(item.country)).map(item => item.id));
       if (questions.some(id => !playable.has(id))) throw new HttpError(400, "All questions must be playable");
       const existing = state.dailyOverrides.find(item => item.date === date);
       if (existing) existing.questions = questions;
@@ -210,7 +228,7 @@ export const adminUpdate = (request: Request, { params }: Context) => asAdmin(re
   try {
     await mutate(store, section, input);
   } catch (error) {
-    if (error instanceof Error && /^(Unknown producer:|Invalid merge target|No pending review request|Producer is ineligible)/.test(error.message)) {
+    if (error instanceof Error && /^(Unknown producer:|Invalid merge target|No pending review request|Duplicate producer|Invalid producer fields)/.test(error.message)) {
       throw new HttpError(400, error.message);
     }
     throw error;

@@ -118,12 +118,12 @@ describe("daily selection and rarity", () => {
     const state = emptyState();
     for (let index = 0; index < 53; index++) {
       state.submissions.push({ id: String(index), sessionId: String(index), questionId: "app:margaux",
-        producerId: index < 10 ? "a" : "b", round: 1, answer: "Estate", points: 10,
+        producerId: index < 10 ? "chateau-margaux" : "chateau-palmer", round: 1, answer: "Estate", points: 10,
         outcome: index === 50 ? "duplicate" : "correct", answeredAt: index === 51 ? 100 : 90 });
     }
     state.flags.push({ sessionId: "52", reason: "early_answer", count: 1, status: "pending" });
     expect(buildSnapshot(state, "app:margaux", 105, 100)).toMatchObject({
-      basis: "measured", sampleSize: 50, shares: { a: 0.2, b: 0.8 },
+      basis: "measured", sampleSize: 50, shares: { "chateau-margaux": 15 / 70, "chateau-palmer": 45 / 70 },
     });
     state.submissions.shift();
     expect(buildSnapshot(state, "app:margaux", 105, 100)).toMatchObject({ basis: "estimated", sampleSize: 49 });

@@ -26,15 +26,15 @@ export const correctCount = (session: GameSession) => session.rounds.filter(roun
 const tierLevel = (round: RoundState) => round.result?.tier ?? null;
 
 export function reveal(producer: Producer): RevealedProducer {
-  return { id: producer.id, name: producer.name, commune: producer.commune, regionName: regionNames.get(producer.region)!,
+  return { country: producer.country ?? "France", officialWebsite: producer.officialWebsite, id: producer.id, name: producer.name, commune: producer.commune, regionName: producer.region ? regionNames.get(producer.region)! : producer.country ?? "",
     appellationNames: producer.appellations.map(id => appNames.get(id)!),
     type: TYPE_LABELS[producer.type], description: producer.description,
     verificationStatus: producer.verification.status, sourceUrl: producer.verification.sourceUrl };
 }
 
 export function publicQuestion(id: string, round: number): PublicQuestion {
-  const { kind, appellationName, regionName, subregion, scope, difficulty, lat, lon } = getQuestion(id);
-  return { id, kind, name: appellationName, regionName, subregion, scope, difficulty,
+  const { country, kind, appellationName, regionName, subregion, scope, difficulty, lat, lon } = getQuestion(id);
+  return { id, country, kind, name: appellationName, regionName, subregion, scope, difficulty,
     roundLabel: ROUND_LABELS[round - 1], lat, lon };
 }
 
@@ -47,7 +47,7 @@ export function findSession(state: StoreState, id: string, player: string): Game
 export function startResponse(session: GameSession, resume = false): StartGameResponse {
   const next = session.rounds.findIndex(round => !round.result);
   return { sessionId: session.id, mode: session.mode, totalRounds: session.rounds.length,
-    timeLimitSec: session.timeLimitSec, readSec: 3, ranked: session.scoredDaily, totalScore: totalScore(session),
+    timeLimitSec: session.timeLimitSec, assisted: session.assisted, readSec: 3, ranked: session.scoredDaily, totalScore: totalScore(session),
     ...(session.challengeDate ? { challengeNumber: challengeNumber(session.challengeDate) } : {}),
     ...(resume && next >= 0 ? { resumeRound: next + 1 } : {}) };
 }
@@ -128,7 +128,7 @@ export function gameResults(state: StoreState, session: GameSession, origin: str
 }
 
 export function geo(): GeoResponse {
-  return { regions: REGIONS.map(({ id, name, frenchName, lat, lon }) => ({ id, name, frenchName, lat, lon })),
+  return { regions: REGIONS.map(({ id, name, frenchName, country, lat, lon }) => ({ id, name, frenchName, country: country ?? "France", lat, lon })),
     appellations: APPELLATIONS.map(({ id, name, region, subregion, lat, lon, difficulty }) =>
       ({ id, name, region, subregion, lat, lon, difficulty })) };
 }
@@ -138,24 +138,25 @@ export function atlas(state: StoreState, query: URLSearchParams): AtlasResponse 
   const region = query.get("region");
   const app = query.get("appellation");
   const type = query.get("type");
-  const matching = loadCatalog(state).filter(producer => (!region || producer.region === region)
+  const country = query.get("country");
+  const matching = loadCatalog(state).filter(producer => !producer.pending && (!country || producer.country === country) && (!region || producer.region === region)
     && (!app || producer.appellations.includes(app)) && (!type || TYPE_LABELS[producer.type] === type)
     && (!q || [producer.name, producer.commune, ...producer.aliases].some(value => normalize(value).includes(q))))
     .sort(byName);
   return { total: matching.length, producers: matching.slice(0, 200).map(producer => ({
-    ...reveal(producer), appellationIds: producer.appellations, region: producer.region,
+    ...reveal(producer), appellationIds: producer.appellations, region: producer.region!,
   })) };
 }
 
 export function stats(state: StoreState, playerId: string, now = Date.now()): StatsResponse {
-  const catalog = loadCatalog(state);
+  const catalog = loadCatalog(state).filter(item => !item.pending);
   const games = state.sessions.filter(session => session.finishedAt !== undefined);
   const mine = games.filter(session => session.playerId === playerId);
   const { personalBest, streak } = playerStats(state, playerId, now);
   const tierCounts = [1, 2, 3, 4, 5].map(tier => mine.reduce((count, session) =>
     count + session.rounds.filter(round => round.result?.tier === tier).length, 0));
   return { coverage: { producers: catalog.length, appellations: APPELLATIONS.length, regions: REGIONS.length,
-    byRegion: REGIONS.map(({ id, name }) => ({ region: id, name,
+    byRegion: REGIONS.map(({ id, name, country }) => ({ region: id, name, country: country ?? "France",
       producers: eligibleProducers(getQuestion(`region:${id}`), catalog).length,
       appellations: APPELLATIONS.filter(app => app.region === id).length })),
     byType: Object.entries(TYPE_LABELS).map(([type, label]) => ({

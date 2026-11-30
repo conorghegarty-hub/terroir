@@ -1,10 +1,9 @@
 import "server-only";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { loadCatalog } from "./catalog";
 import { ensureDaily, generateChallenge, parisDateKey, shiftDate, STANDARD_TIME_LIMIT_SEC, type Challenge, type Mode } from "./challenges";
 import type { RegionId } from "./data/appellations";
 import { readEnv } from "./env";
-import { createMatcher, type MatchResult } from "./matcher";
+import { matcherFor, type MatchResult } from "./matcher";
 import { getQuestion, isEligible, ROUND_LABELS } from "./questions";
 import { latestSnapshot, playerTitle, scoreProducer, type RaritySnapshot } from "./rarity";
 import type { Flag, Store, StoreState } from "./store/types";
@@ -33,6 +32,7 @@ export interface GameSession {
   challengeId: string;
   challengeDate?: string;
   scoredDaily: boolean;
+  assisted?: boolean;
   roomCode?: string;
   timeLimitSec: number;
   questions: string[];
@@ -174,7 +174,7 @@ function advanceRoomState(state: StoreState, code: string, now: number) {
 export class GameService {
   constructor(private readonly store: Store, private readonly clock = Date.now) {}
 
-  start(playerId: string, mode: Mode, options: { region?: RegionId; roomCode?: string } = {}):
+  start(playerId: string, mode: Mode, options: { region?: RegionId; roomCode?: string; assisted?: boolean } = {}):
     Promise<GameSession & { resumed?: true }> {
     const now = this.clock();
     readEnv();
@@ -195,6 +195,7 @@ export class GameService {
       const scoredDaily = mode === "daily" && !rankedAttempt;
       if (!state.players.some(player => player.id === playerId)) state.players.push({ id: playerId });
       const session = createSession(playerId, challenge, now, scoredDaily, room?.code);
+      session.assisted = mode === "practice" && options.assisted === true;
       if (room) {
         if (!room.roundServedAt?.length) room.roundServedAt = [now];
         for (const [index, servedAt] of room.roundServedAt.entries()) {
@@ -223,10 +224,10 @@ export class GameService {
         if (room && sharedTime === undefined) return null;
         setTiming(round, sharedTime ?? now, session.timeLimitSec);
       }
-      const { appellationName, regionName, subregion, scope, lat, lon } = getQuestion(session.questions[index]);
+      const { country, appellationName, regionName, subregion, scope, lat, lon } = getQuestion(session.questions[index]);
       return { round: index + 1, questionId: session.questions[index], totalScore: totalScore(session),
         servedAt: round.servedAt!, openAt: round.openAt!, deadline: round.deadline!,
-        question: { round: index + 1, appellationName, regionName, subregion, scope, lat, lon,
+        question: { round: index + 1, country, appellationName, regionName, subregion, scope, lat, lon,
           difficultyLabel: ROUND_LABELS[index], timeLimitSec: session.timeLimitSec } };
     });
   }
@@ -257,17 +258,17 @@ export class GameService {
       let answer = input.answer.slice(0, 512);
       let result: FinalResult = { outcome: "timeout", points: 0 };
       if (now <= round.deadline && !(round.pending && !input.confirmProducerId && now >= round.deadline - 1_500)) {
-        const catalog = loadCatalog(state);
+        const matcher = matcherFor(state);
         let matched: MatchResult;
         if (round.pending || input.confirmProducerId) {
           const pending = round.pending;
           const producer = pending?.match.candidates.some(candidate => candidate.id === input.confirmProducerId)
-            ? catalog.find(item => item.id === input.confirmProducerId) : undefined;
+            ? matcher.getProducer(input.confirmProducerId!) : undefined;
           if (!pending || !producer) return respond({ outcome: "invalid_confirmation" as const, points: 0 });
           answer = pending.answer;
           matched = { outcome: isEligible(producer, getQuestion(questionId)) ? "correct" : "wrong_appellation",
             producer, matchedVia: pending.match.matchedVia };
-        } else matched = createMatcher(catalog)(answer, questionId);
+        } else matched = matcher(answer, questionId);
 
         if (matched.outcome === "ambiguous") {
           round.pending = { match: matched, answer };
@@ -325,14 +326,19 @@ export class GameService {
       ...playerStats(state, playerId, this.clock()) };
   }
 
-  requestReview(sessionId: string, playerId: string, round: number, note?: string) {
+  requestReview(sessionId: string, playerId: string, round: number, playerEvidence?: { text?: string; url?: string }) {
     return this.store.transaction(state => {
       ownedSession(state, sessionId, playerId);
       const submission = state.submissions.find(item => item.sessionId === sessionId && item.round === round);
-      if (submission?.outcome !== "unrecognised") throw new Error("Round is not eligible for review");
+      if (!submission || !["unrecognised", "wrong_appellation"].includes(submission.outcome)) throw new Error("Round is not eligible for review");
       const existing = state.reviewRequests.find(request => request.submissionId === submission.id);
       if (existing) return existing;
-      const request = { id: randomUUID(), submissionId: submission.id, note, status: "pending" as const };
+      const request = { id: randomUUID(), submissionId: submission.id,
+        answer: submission.answer, questionId: submission.questionId,
+        questionName: getQuestion(submission.questionId).appellationName,
+        createdAt: new Date(this.clock()).toISOString(), playerEvidence,
+        suggestedMatches: matcherFor(state).identify(submission.answer).candidates.slice(0, 3).map(item => item.producer.name),
+        status: "pending" as const };
       state.reviewRequests.push(request);
       return request;
     });

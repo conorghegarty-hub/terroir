@@ -118,3 +118,16 @@ select:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .producer-suggestions {
+    transition: opacity 150ms ease, transform 150ms ease;
+  }
+
+  @starting-style {
+    .producer-suggestions {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+}

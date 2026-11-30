@@ -6,16 +6,31 @@ import burgundy from "./data/producers/burgundy";
 import loire from "./data/producers/loire-alsace-champagne";
 import rhone from "./data/producers/rhone-beaujolais";
 import south from "./data/producers/south-and-east";
+import international from "./data/producers/international";
+import { normalize } from "@/lib/producer-name";
 import type { StoreState } from "./store/types";
 
 const types = { D: "domaine", C: "chateau", M: "maison", V: "cooperative", R: "grower", E: "estate" } as const;
 export type Tier = 1 | 2 | 3 | 4 | 5;
+export interface Relationship {
+  appellationId: string;
+  status: "editorial" | "verified" | "disputed";
+  sourceUrls: string[];
+  verifiedAt: string | null;
+}
+
 export interface Producer {
+  country: string;
+  subregion?: string;
+  normalizedName: string;
+  officialWebsite: string | null;
+  pending: boolean;
+  relationships: Relationship[];
   id: string;
   name: string;
   aliases: string[];
   commune: string;
-  region: RegionId;
+  region: RegionId | null;
   appellations: string[];
   regionsOther: RegionId[];
   type: typeof types[keyof typeof types];
@@ -29,12 +44,14 @@ export interface Producer {
   };
 }
 
-export type ProducerFields = Omit<Producer, "id" | "region" | "description">;
+export type ProducerFields = Omit<Producer, "id" | "region" | "description" | "country" | "subregion" | "normalizedName" | "officialWebsite" | "pending" | "relationships"> &
+  Partial<Pick<Producer, "officialWebsite" | "pending" | "relationships">>;
 export type CatalogOverlay =
   | { kind: "add"; id: string; producer: ProducerFields }
   | { kind: "edit"; id: string; changes: Partial<ProducerFields> }
   | { kind: "alias"; id: string; alias: string }
   | { kind: "merge"; id: string; into: string }
+  | { kind: "relationship"; id: string; relationship: Relationship }
   | { kind: "delete"; id: string };
 
 const appellations = new Map(APPELLATIONS.map(app => [app.id, app]));
@@ -43,11 +60,13 @@ const slug = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").to
   .replace(/œ/g, "oe").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 function materialize(id: string, fields: ProducerFields): Producer {
-  const apps = fields.appellations.map(app => appellations.get(app));
-  const other = fields.regionsOther.map(region => regions.get(region));
+  const appIds = [...new Set(fields.appellations)].filter(id => !fields.pending || appellations.has(id));
+  const otherIds = [...new Set(fields.regionsOther)].filter(id => !fields.pending || regions.has(id));
+  const apps = appIds.map(app => appellations.get(app));
+  const other = otherIds.map(region => regions.get(region));
   if (apps.includes(undefined) || other.includes(undefined)) throw new Error("Unknown appellation or region");
   const region = apps[0]?.region ?? other[0]?.id;
-  if (!region || !fields.name || !fields.commune || !Object.values(types).includes(fields.type)
+  if ((!region && !fields.pending) || !fields.name || !fields.commune || !Object.values(types).includes(fields.type)
       || ![1, 2, 3, 4, 5].includes(fields.estimatedTier)) {
     throw new Error("Invalid producer fields");
   }
@@ -58,24 +77,47 @@ function materialize(id: string, fields: ProducerFields): Producer {
     wines.length ? `Produces ${wines.join(", ")}.` : "",
     extras.length ? `Produces other appellation wines in ${extras.join(", ")}.` : "",
   ].filter(Boolean).join(" ");
-  return { ...fields, id, region, description };
+  const relationships = appIds.map(appellationId =>
+    fields.relationships?.find(item => item.appellationId === appellationId) ?? {
+      appellationId, status: fields.relationships ? "editorial" as const : fields.verification.status,
+      sourceUrls: !fields.relationships && fields.verification.sourceUrl ? [fields.verification.sourceUrl] : [],
+      verifiedAt: !fields.relationships ? fields.verification.verifiedAt : null,
+    });
+  const status = relationships.length && relationships.every(item => item.status === "verified") && !fields.pending
+    ? "verified" : relationships.some(item => item.status === "disputed") ? "disputed" : "editorial";
+  return { ...fields, id, region: region ?? null, description, relationships, appellations: appIds, regionsOther: otherIds,
+    country: region ? regions.get(region)?.country ?? "France" : "",
+    subregion: apps[0]?.subregion, normalizedName: normalize(fields.name),
+    pending: fields.pending ?? false, officialWebsite: fields.officialWebsite || null,
+    verification: { ...fields.verification, status,
+      sourceUrl: relationships.flatMap(item => item.sourceUrls)[0] ?? fields.verification.sourceUrl,
+      verifiedAt: status === "verified" ? relationships.map(item => item.verifiedAt).filter(Boolean).sort().at(-1) ?? null : null,
+    } };
 }
 
 export function parseProducers(sources: Record<string, string>): Producer[] {
+  const locations = new Map<string, string>();
   const rows = Object.entries(sources).flatMap(([file, raw]) =>
     raw.split(/\r?\n/).flatMap((line, index) => {
       if (!line.trim() || line.trimStart().startsWith("//")) return [];
       try {
         const columns = line.split("|").map(field => field.trim());
-        if (columns.length !== 6) throw new Error("Expected six fields");
-        const [name, aliases, commune, code, tokens, tier] = columns;
+        if (columns.length < 6 || columns.length > 8) throw new Error("Expected six to eight fields");
+        const [name, aliases, commune, code, tokens, tier, marker, officialWebsite] = columns;
         if (!/^[1-5]$/.test(tier)) throw new Error("Expected tier 1–5");
-        const ids = tokens.split(",").map(token => token.trim());
+        if (marker && marker !== "pending") throw new Error("Invalid verification marker");
+        const pending = marker === "pending";
+        const ids = pending && (!tokens || tokens === "?") ? [] : tokens.split(",").map(token => token.trim());
+        const key = JSON.stringify([normalize(name), normalize(commune)]);
+        const previous = locations.get(key);
+        if (previous) throw new Error(`Duplicate producer ${name} (first seen at ${previous})`);
+        locations.set(key, `${file}:${index + 1}`);
         return [materialize("", {
-          name, commune, aliases: aliases.split(";").map(alias => alias.trim()).filter(Boolean),
+          name, commune, pending, officialWebsite, aliases: aliases.split(";").map(alias => alias.trim()).filter(Boolean),
           type: types[code as keyof typeof types], estimatedTier: Number(tier) as Tier,
           appellations: ids.filter(id => !id.startsWith("@")),
           regionsOther: ids.filter(id => id.startsWith("@")).map(id => id.slice(1) as RegionId),
+          relationships: [],
           verification: { status: "editorial", sourceUrl: null, verifiedAt: null,
             note: "Compiled from specialist knowledge; awaiting source verification." },
         })];
@@ -99,7 +141,7 @@ export function parseProducers(sources: Record<string, string>): Producer[] {
   });
 }
 
-const seed = parseProducers({ bordeaux, burgundy, loire, rhone, south });
+const seed = parseProducers({ bordeaux, burgundy, loire, rhone, south, international });
 
 export function loadCatalog(state?: Pick<StoreState, "overlays">): Producer[] {
   const catalog = new Map(seed.map(producer => [producer.id, structuredClone(producer)]));
@@ -115,17 +157,32 @@ export function loadCatalog(state?: Pick<StoreState, "overlays">): Producer[] {
       case "delete":
         catalog.delete(overlay.id);
         break;
-      case "edit":
-        catalog.set(overlay.id, materialize(overlay.id, { ...current, ...overlay.changes }));
+      case "edit": {
+        const { verification, relationships } = overlay.changes;
+        const legacyUpdate = verification && verification.status !== current.verification.status && !relationships;
+        catalog.set(overlay.id, materialize(overlay.id, { ...current, ...overlay.changes,
+          relationships: legacyUpdate ? undefined : relationships ?? current.relationships,
+        }));
         break;
+      }
       case "alias":
         current.aliases = [...new Set([...current.aliases, overlay.alias])];
         break;
+      case "relationship": {
+        const relationship = overlay.relationship;
+        if (!appellations.has(relationship.appellationId)) throw new Error("Unknown appellation");
+        catalog.set(current.id, materialize(current.id, { ...current,
+          appellations: [...new Set([...current.appellations, relationship.appellationId])],
+          relationships: [...current.relationships.filter(item => item.appellationId !== relationship.appellationId), relationship],
+        }));
+        break;
+      }
       case "merge": {
         const target = catalog.get(overlay.into);
         if (!target || target === current) throw new Error("Invalid merge target");
         catalog.set(target.id, materialize(target.id, {
           ...target,
+          relationships: [...target.relationships, ...current.relationships],
           aliases: [...new Set([...target.aliases, current.name, ...current.aliases])],
           appellations: [...new Set([...target.appellations, ...current.appellations])],
           regionsOther: [...new Set([...target.regionsOther, ...current.regionsOther])],
@@ -135,6 +192,14 @@ export function loadCatalog(state?: Pick<StoreState, "overlays">): Producer[] {
       }
     }
   }
-  return [...catalog.values()];
+  const producers = [...catalog.values()];
+  const seen = new Map<string, string>();
+  for (const producer of producers) {
+    const key = JSON.stringify([producer.normalizedName, normalize(producer.commune)]);
+    const previous = seen.get(key);
+    if (previous) throw new Error(`Duplicate producer: ${previous} and ${producer.id}`);
+    seen.set(key, producer.id);
+  }
+  return producers;
 }
 
