@@ -1,5 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { unstable_rethrow } from "next/navigation";
 import { isIP } from "node:net";
 import { readPlayerId, signPlayerId } from "./game";
 import { getStore, type Store } from "./store";
@@ -53,6 +54,7 @@ export async function withPlayer(request: Request, run: (store: Store, playerId:
   try {
     current = readPlayerId(cookie(request, "playerId"));
   } catch (error) {
+    unstable_rethrow(error);
     // Misconfiguration (e.g. missing secrets in production): answer with JSON rather than an empty 500.
     console.error(error);
     return json({ error: "Server is not configured. See /api/health." }, 503);
@@ -63,6 +65,7 @@ export async function withPlayer(request: Request, run: (store: Store, playerId:
     if (request.method !== "GET") sameOrigin(request);
     response = await run(getStore(), id);
   } catch (error) {
+    unstable_rethrow(error);
     response = handleError(error);
   }
   if (!current) setCookie(response, "playerId", signPlayerId(id), 365 * 86400);
